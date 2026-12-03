@@ -46,11 +46,35 @@ android/
 
 ## Build (GitHub Actions, karena tidak ada Android SDK di sandbox)
 
-Workflow: `.github/workflows/android.yml` — dua job:
+Dua workflow, dipisah dengan sengaja:
 
-1. `node-tests` → `CI=1 npm test` (menjaga implementasi yang di-embed).
-2. `apk` → JDK 17, NDK `27.0.12077973`, CMake `3.22.1`, lalu `assembleDebug` + `assembleRelease`,
-   dan mengunggah APK sebagai artefak `opapi-router-apk`.
+**`.github/workflows/android.yml`** — otomatis saat push/PR. Dua job berjalan **paralel**
+(tidak ada `needs`, jadi kegagalan lint tidak menahan APK):
+
+1. `checks` → `CI=1 npm test` lalu `gradle lintDebug -Popapi.lintStrict=true`
+   (laporan lint diunggah sebagai artefak `lint-report`).
+2. `apk` → `gradle assembleDebug` saja, tanpa lint. Artefak: `opapi-router-debug`.
+
+**`.github/workflows/release.yml`** — **manual saja** (`workflow_dispatch`, tidak pernah
+jalan saat push). Input: `version-name`, `version-code`, dan `publish` (buat GitHub Release
+atau tidak). Tanpa langkah lint; `checkReleaseBuilds` juga dimatikan di Gradle. Artefak:
+`opapi-router-release-<versi>`, dan APK-nya dilampirkan ke Release kalau `publish` dicentang.
+
+```bash
+gh workflow run release -f version-name=1.2.0 -f version-code=7 -f publish=true
+```
+
+## Split APK per ABI
+
+Setiap build type menghasilkan **satu APK per ABI** (`armeabi-v7a`, `arm64-v8a`, `x86_64`),
+karena masing-masing membawa `libnode.so` sendiri (~19 MB). APK universal akan berukuran
+~200 MB — terlalu besar hanya untuk mengetes build debug. Pasang split yang cocok dengan
+perangkat; `arm64-v8a` sudah mencakup hampir semua HP.
+
+- Output: `app/build/outputs/apk/<varian>/app-<abi>-<varian>.apk`
+- Build satu ABI saja (lebih cepat): `gradle assembleDebug -Popapi.abis=arm64-v8a`
+- Butuh satu APK untuk semua perangkat? set `isUniversalApk = true` sementara di
+  `android/app/build.gradle.kts` (ukuran kembali ~200 MB).
 
 ## Signing (debug + release)
 
@@ -87,7 +111,7 @@ membawa sertifikat yang sama.
 ```bash
 cd android
 sdkmanager "ndk;27.0.12077973" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
-gradle assembleDebug          # APK: app/build/outputs/apk/debug/
+gradle assembleDebug          # APK per ABI: app/build/outputs/apk/debug/
 ```
 
 Membatasi ABI (mempercepat build): `gradle assembleDebug -Popapi.abis=arm64-v8a`.

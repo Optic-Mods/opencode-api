@@ -31,6 +31,8 @@
 - Node cannot restart in-process: `POST /stop` on the loopback control API closes the HTTP server but keeps the runtime alive. Never import `src/index.js` from the app — its `main()` ends in `process.exit`.
 - Java cannot set the process environment, so config reaches Node as `--KEY=value` argv flags. Bind `127.0.0.1` explicitly: `HOST=localhost` can resolve to `::1` only and makes the server unreachable from IPv4 clients.
 - Versions live only in `android/gradle/libs.versions.toml`. Details: `android/README.md` (Indonesian, per convention) + `android/CATALOG.md`.
+- CI layout: `android.yml` (push/PR) runs TWO parallel jobs, no `needs` — `checks` (npm test + `lintDebug -Popapi.lintStrict=true`) and `apk` (debug, no lint). `release.yml` is MANUAL only (`workflow_dispatch`) and release-only, no lint. Shared setup is the composite action `.github/actions/android-env`.
+- ABI splits are ON for EVERY build type: each APK carries its own ~19 MB `libnode.so`, so a universal APK would be ~200 MB. Output is `app-<abi>-<variant>.apk`; `-Popapi.abis=arm64-v8a` builds just one.
 - Signing: one uploaded keystore signs BOTH debug and release (`signingConfigs.opapi`), so debug APKs upgrade release installs. The `.jks` + `signing.properties` are gitignored because the repo is PUBLIC — never commit signing material. CI rebuilds them from `KEYSTORE_*` repo secrets and checks with `apksigner`.
 
 ## Publishing

@@ -190,8 +190,10 @@ android {
         applicationId = "dev.opapi.router"
         minSdk = libs.versions.minSdk.get().toInt()          // 26 — TYPE_APPLICATION_OVERLAY
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0.0"
+        // Overridable so the manual release workflow can stamp a version without editing code:
+        //   gradle assembleRelease -Popapi.versionCode=7 -Popapi.versionName=1.2.0
+        versionCode = (findProperty("opapi.versionCode") as String?)?.toInt() ?: 1
+        versionName = (findProperty("opapi.versionName") as String?) ?: "1.0.0"
 
         ndk { abiFilters += targetAbis }
 
@@ -255,13 +257,25 @@ android {
         }
     }
 
-    // Release APKs don't need a lint report, and assembling lint's own toolchain
-    // (groovy, kotlin-reflect, ...) makes the build depend on Maven Central staying
-    // responsive — a 429 from repo.maven.apache.org failed CI once. Compilation
-    // still fails the build on real errors.
+    // Lint is its own CI job (`gradle lintDebug -Popapi.lintStrict=true`), never part of
+    // assembling APKs: pulling lint's toolchain makes the build depend on Maven Central
+    // staying responsive (a 429 failed CI once), and release APKs don't need it.
+    // Compilation still fails the build on real errors either way.
     lint {
         checkReleaseBuilds = false
-        abortOnError = false
+        abortOnError = (findProperty("opapi.lintStrict") as String?)?.toBoolean() == true
+    }
+
+    // Every build type ships one APK per ABI. Each APK bundles its own ~19 MB libnode.so,
+    // so a universal APK would be ~200 MB — far too much to sideload just to test debug.
+    // Install the split matching the device (arm64-v8a covers almost every phone).
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(targetAbis.toTypedArray())
+            isUniversalApk = false
+        }
     }
 
     packaging {

@@ -1,0 +1,122 @@
+name: release
+
+# MANUAL ONLY. Deliberately has no push/PR trigger: nothing here runs unless someone
+# starts it from the Actions tab (or `gh workflow run release`).
+on:
+  workflow_dispatch:
+    inputs:
+      version-name:
+        description: 'Version name shown on device (e.g. 1.2.0)'
+        required: true
+        default: '1.0.0'
+      version-code:
+        description: 'Version code, integer, must increase for every release'
+        required: true
+        default: '1'
+      publish:
+        description: 'Create a GitHub Release with the APKs attached'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write # required to create the GitHub Release
+
+concurrency:
+  group: release-${{ inputs.version-name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release APKs (per ABI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/android-env
+        with:
+          keystore-base64: ${{ secrets.KEYSTORE_BASE64 }}
+          keystore-store-password: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          keystore-key-password: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          keystore-key-alias: ${{ secrets.KEYSTORE_KEY_ALIAS }}
+
+      # No lint step and checkReleaseBuilds=false: release artifacts are built, verified
+      # and shipped; code quality is enforced by the debug workflow instead.
+      # Split APKs: one per ABI, each with its own libnode.so.
+      - name: Assemble release APKs
+        working-directory: android
+        run: |
+          gradle assembleRelease --no-daemon --stacktrace \
+            -Popapi.versionName="${{ inputs.version-name }}" \
+            -Popapi.versionCode="${{ inputs.version-code }}"
+
+      - name: Verify APK signatures
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          if [ -z "$APKSIGNER" ]; then echo "::error::apksigner not found"; exit 1; fi
+          echo "Using $APKSIGNER"
+
+          shopt -s nullglob
+          apks=(android/app/build/outputs/apk/release/*.apk)
+          if [ ${#apks[@]} -eq 0 ]; then echo "::error::no release APKs produced"; exit 1; fi
+
+          : > /tmp/digests.txt
+          for apk in "${apks[@]}"; do
+            echo "== $(basename "$apk")  ($(du -h "$apk" | cut -f1))"
+            report="$("$APKSIGNER" verify --print-certs "$apk")"
+            digest="$(printf '%s\n' "$report" | sed -n -E 's/^.*certificate SHA-256 digest: //p' | head -1)"
+            if [ -z "$digest" ]; then echo "::error::$apk is not signed"; exit 1; fi
+            echo "   signed by $digest"
+            printf '%s\n' "$digest" >> /tmp/digests.txt
+          done
+
+          unique="$(sort -u /tmp/digests.txt | wc -l)"
+          if [ "$unique" -ne 1 ]; then
+            echo "::error::release APKs are signed with different certificates"
+            exit 1
+          fi
+          echo "OK: all ${#apks[@]} APKs signed by the same certificate (SHA-256 $(sort -u /tmp/digests.txt | head -1))"
+
+      # Also confirms the version override actually reached the manifest.
+      - name: Show APK summary
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name aapt2 | sort -V | tail -1)"
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            echo "== $(basename "$apk")"
+            "$AAPT2" dump badging "$apk" | grep -E "^package:|^application-label:|^native-code:" || true
+          done
+
+      - name: Upload release APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: opapi-router-release-${{ inputs.version-name }}
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Create GitHub Release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ inputs.version-name }}"
+          notes="$(printf 'Split APKs, one per ABI — install the one matching your device (arm64-v8a covers almost every phone).\n\n| ABI | File |\n|---|---|\n')"
+          for apk in android/app/build/outputs/apk/release/*.apk; do
+            abi="$(basename "$apk" | sed -E 's/^app-(.*)-release\.apk$/\1/')"
+            notes="${notes}| ${abi} | $(basename "$apk") |"$'\n'
+          done
+
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "Release $tag already exists — uploading assets with --clobber."
+            gh release upload "$tag" android/app/build/outputs/apk/release/*.apk --clobber
+          else
+            gh release create "$tag" \
+              android/app/build/outputs/apk/release/*.apk \
+              --target "$GITHUB_SHA" \
+              --title "opapi Router ${inputs.version-name}" \
+              --notes "$notes"
+          fi
+          echo "Release: $(gh release view "$tag" --json url --jq .url)"

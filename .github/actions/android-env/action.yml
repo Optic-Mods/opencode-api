@@ -1,0 +1,105 @@
+name: Android build environment
+description: >-
+  JDK 17, Gradle with caching, the Android NDK/CMake/build-tools, and the signing
+  keystore reconstructed from repo secrets. Shared by the debug and release workflows
+  so the SDK lookup and signing logic cannot drift apart.
+
+inputs:
+  gradle-version:
+    description: Gradle version (there is no committed wrapper JAR, so it is pinned here)
+    required: false
+    default: '8.11.1'
+  ndk-version:
+    description: Must match ndkVersion in android/app/build.gradle.kts
+    required: false
+    default: '27.0.12077973'
+  cmake-version:
+    description: Must match externalNativeBuild.cmake.version
+    required: false
+    default: '3.22.1'
+  platform:
+    description: compileSdk platform (android/gradle/libs.versions.toml)
+    required: false
+    default: 'android-35'
+  build-tools:
+    description: Build-tools version
+    required: false
+    default: '35.0.0'
+  keystore-base64:
+    description: Base64 of the .jks. Empty means fall back to AGP signing.
+    required: false
+    default: ''
+  keystore-store-password:
+    required: false
+    default: ''
+  keystore-key-password:
+    required: false
+    default: ''
+  keystore-key-alias:
+    required: false
+    default: ''
+  materialise-signing:
+    description: Set to 'false' for jobs that never produce APKs (e.g. lint).
+    required: false
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: ${{ inputs.gradle-version }}
+
+    # The runner already ships the SDK + cmdline-tools, but sdkmanager is not on PATH
+    # (and android-actions/setup-android fails here trying to install the retired
+    # 'tools' package), so locate it explicitly.
+    - name: Install Android SDK components
+      shell: bash
+      run: |
+        set -euo pipefail
+        SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+        SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -r | head -1)"
+        if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager || true)"; fi
+        if [ -z "$SDKMANAGER" ]; then echo "::error::sdkmanager not found"; exit 1; fi
+        echo "Using sdkmanager: $SDKMANAGER"
+        yes | "$SDKMANAGER" --licenses > /dev/null || true
+        "$SDKMANAGER" \
+          "platforms;${{ inputs.platform }}" \
+          "build-tools;${{ inputs.build-tools }}" \
+          "ndk;${{ inputs.ndk-version }}" \
+          "cmake;${{ inputs.cmake-version }}"
+        {
+          echo "ANDROID_HOME=$SDK_ROOT"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+        } >> "$GITHUB_ENV"
+
+    # The keystore is never committed (public repo), so rebuild it at repo root — the
+    # location android/app/build.gradle.kts resolves via signing.properties.
+    - name: Materialise signing key
+      if: inputs.materialise-signing == 'true'
+      shell: bash
+      env:
+        KEYSTORE_BASE64: ${{ inputs.keystore-base64 }}
+        KEYSTORE_STORE_PASSWORD: ${{ inputs.keystore-store-password }}
+        KEYSTORE_KEY_PASSWORD: ${{ inputs.keystore-key-password }}
+        KEYSTORE_KEY_ALIAS: ${{ inputs.keystore-key-alias }}
+      run: |
+        set -euo pipefail
+        if [ -z "${KEYSTORE_BASE64:-}" ]; then
+          echo "::warning::KEYSTORE_BASE64 is not set - APKs will use fallback signing."
+          exit 0
+        fi
+        printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/keystore.jks"
+        umask 077
+        {
+          echo "storeFile=$GITHUB_WORKSPACE/keystore.jks"
+          echo "storePassword=$KEYSTORE_STORE_PASSWORD"
+          echo "keyAlias=$KEYSTORE_KEY_ALIAS"
+          echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
+        } > "$GITHUB_WORKSPACE/signing.properties"
+        echo "Keystore materialised ($(stat -c%s "$GITHUB_WORKSPACE/keystore.jks") bytes)"

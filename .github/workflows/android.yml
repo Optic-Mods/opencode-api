@@ -1,5 +1,6 @@
 name: android
 
+# Push / PR only. Release APKs are built exclusively by the manual `release` workflow.
 on:
   push:
     branches: [main, master]
@@ -11,101 +12,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The APK embeds this repo's src/ verbatim, so a broken proxy would ship as a broken app.
-  node-tests:
-    name: Node tests (embedded implementation)
+  # Runs in PARALLEL with the APK job (no `needs`) on purpose: lint is slow, and a style
+  # failure shouldn't withhold the artifact you want to sideload.
+  checks:
+    name: Node tests + lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # The APK embeds this repo's src/ verbatim, so a broken proxy would ship as a broken app.
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
       - name: Run test suite (offline, mock upstream)
         run: CI=1 npm test
 
+      - uses: ./.github/actions/android-env
+        with:
+          # Lint never signs anything, so don't materialise the keystore.
+          materialise-signing: 'false'
+
+      # -Popapi.lintStrict=true makes lint failures fail the job; assembling APKs leaves
+      # lint off entirely (see android/app/build.gradle.kts).
+      - name: Lint debug variant
+        working-directory: android
+        run: gradle lintDebug -Popapi.lintStrict=true --no-daemon --stacktrace
+
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lint-report
+          path: android/app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
   apk:
-    name: Build APKs
+    name: Debug APKs (per ABI)
     runs-on: ubuntu-latest
-    needs: node-tests
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/android-env
         with:
-          distribution: temurin
-          java-version: '17'
+          keystore-base64: ${{ secrets.KEYSTORE_BASE64 }}
+          keystore-store-password: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
+          keystore-key-password: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
+          keystore-key-alias: ${{ secrets.KEYSTORE_KEY_ALIAS }}
 
-      # There is no committed Gradle wrapper JAR (binary), so pin Gradle here instead.
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
-
-      # The runner already ships the SDK + cmdline-tools, but sdkmanager is not on PATH
-      # (and android-actions/setup-android fails here trying to install the retired
-      # 'tools' package), so locate it explicitly.
-      # NDK is required for the CMake/JNI bridge to the embedded libnode.so;
-      # the version must match android/app/build.gradle.kts (ndkVersion).
-      - name: Install Android SDK components
-        run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -r | head -1)"
-          if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager || true)"; fi
-          if [ -z "$SDKMANAGER" ]; then echo "::error::sdkmanager not found"; exit 1; fi
-          echo "Using sdkmanager: $SDKMANAGER"
-          yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
-          {
-            echo "ANDROID_HOME=$SDK_ROOT"
-            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
-          } >> "$GITHUB_ENV"
-
-      # The keystore is never committed (public repo). Reconstruct it from repo secrets so
-      # both APKs are signed with the release key; without secrets the build still succeeds
-      # using AGP's fallback signing.
-      - name: Materialise signing key
-        env:
-          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
-          KEYSTORE_STORE_PASSWORD: ${{ secrets.KEYSTORE_STORE_PASSWORD }}
-          KEYSTORE_KEY_PASSWORD: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
-          KEYSTORE_KEY_ALIAS: ${{ secrets.KEYSTORE_KEY_ALIAS }}
-        run: |
-          set -euo pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ]; then
-            echo "::warning::KEYSTORE_BASE64 is not set - APKs will use fallback signing."
-            exit 0
-          fi
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/keystore.jks"
-          umask 077
-          {
-            echo "storeFile=$GITHUB_WORKSPACE/keystore.jks"
-            echo "storePassword=$KEYSTORE_STORE_PASSWORD"
-            echo "keyAlias=$KEYSTORE_KEY_ALIAS"
-            echo "keyPassword=$KEYSTORE_KEY_PASSWORD"
-          } > "$GITHUB_WORKSPACE/signing.properties"
-          echo "Keystore materialised ($(stat -c%s "$GITHUB_WORKSPACE/keystore.jks") bytes)"
-
-      # First run downloads the ~55 MB nodejs-mobile release; the task caches it by marker file,
-      # and the Gradle build cache keeps it across runs in the same job.
-      - name: Assemble debug APK
+      # One APK per ABI (~20-25 MB each instead of a ~200 MB universal debug APK).
+      - name: Assemble debug APKs
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Assemble release APK
-        working-directory: android
-        run: gradle assembleRelease --no-daemon --stacktrace
-
-      # Uploaded first so the APKs stay retrievable even if the signature check trips.
-      - name: Upload APKs
+      # Uploaded before verification so the APKs stay retrievable even if the check trips.
+      - name: Upload debug APKs
         uses: actions/upload-artifact@v4
         with:
-          name: opapi-router-apk
+          name: opapi-router-debug
           if-no-files-found: error
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-            android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/debug/*.apk
 
-      # Proves the signing actually happened and that both APKs share one cert, so a
-      # debug APK upgrades a release install instead of being rejected by Android.
+      # Proves signing happened and that every split shares one certificate, so an APK
+      # upgrades an existing install instead of being rejected by Android.
       # NOTE: build-tools ships both `apksigner` (shell) and `apksigner.bat` (Windows);
       # matching only the exact name avoids executing the .bat on Linux.
       - name: Verify APK signatures
@@ -117,21 +86,21 @@ jobs:
           echo "Using $APKSIGNER"
 
           : > /tmp/digests.txt
-          for apk in android/app/build/outputs/apk/debug/*.apk android/app/build/outputs/apk/release/*.apk; do
-            echo "== $apk"
+          for apk in android/app/build/outputs/apk/debug/*.apk; do
+            echo "== $(basename "$apk")"
             report="$("$APKSIGNER" verify --print-certs "$apk")"
-            printf '%s\n' "$report"
             # apksigner's wording varies by build-tools version:
             #   older: "Signer #1 certificate SHA-256 digest: <hex>"
             #   37.x:  "V2 Signer: certificate SHA-256 digest: <hex>"
             digest="$(printf '%s\n' "$report" | sed -n -E 's/^.*certificate SHA-256 digest: //p' | head -1)"
             if [ -z "$digest" ]; then echo "::error::$apk is not signed"; exit 1; fi
+            echo "   signed by $digest"
             printf '%s\n' "$digest" >> /tmp/digests.txt
           done
 
           unique="$(sort -u /tmp/digests.txt | wc -l)"
           if [ "$unique" -ne 1 ]; then
-            echo "::error::debug and release are signed with different certificates"
+            echo "::error::split APKs are signed with different certificates"
             exit 1
           fi
-          echo "OK: both APKs signed by the same certificate (SHA-256 $(sort -u /tmp/digests.txt | head -1))"
+          echo "OK: all $(wc -l < /tmp/digests.txt) APKs signed by the same certificate (SHA-256 $(sort -u /tmp/digests.txt | head -1))"
