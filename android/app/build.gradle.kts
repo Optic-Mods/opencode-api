@@ -255,6 +255,15 @@ android {
         }
     }
 
+    // Release APKs don't need a lint report, and assembling lint's own toolchain
+    // (groovy, kotlin-reflect, ...) makes the build depend on Maven Central staying
+    // responsive — a 429 from repo.maven.apache.org failed CI once. Compilation
+    // still fails the build on real errors.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     packaging {
         resources.excludes += setOf("META-INF/*.kotlin_module")
     }
