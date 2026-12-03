@@ -3,15 +3,15 @@ package dev.opapi.router
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
-import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.materialswitch.MaterialSwitch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -20,15 +20,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Status page and permission checklist. The Activity is only a view: the service owns the
- * Node runtime, so leaving this screen never stops the router.
+ * Native dashboard. This replaces the browser GUI on device: the embedded server runs with
+ * SERVE_WEB=0, so every control here talks to the loopback control API through
+ * [ServerControl] instead of rendering a web page.
+ *
+ * The Activity never owns the run state — it sends intents to [ProxyService], which persists
+ * the user's intent and drives the Node server. That is why nothing starts by itself anymore.
  */
 class MainActivity : AppCompatActivity() {
 
     companion object {
-        const val EXTRA_OPEN_DASHBOARD = "open_dashboard"
-        const val EXTRA_API_PORT = "api_port"
         private const val POLL_INTERVAL_MS = 2_000L
+        private const val BOOT_LOG_LINES = 14
     }
 
     private lateinit var tvStatus: TextView
@@ -41,10 +44,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvOverlayState: TextView
     private lateinit var tvNotificationsState: TextView
     private lateinit var tvBatteryState: TextView
+    private lateinit var tvCooling: TextView
+    private lateinit var tvBootLog: TextView
+    private lateinit var tvReasoningState: TextView
+    private lateinit var tvBubbleState: TextView
+
+    private lateinit var btnStart: MaterialButton
+    private lateinit var btnStop: MaterialButton
+    private lateinit var btnRestart: MaterialButton
+    private lateinit var toggleReasoning: MaterialButtonToggleGroup
+    private lateinit var swBubble: MaterialSwitch
 
     private var pollJob: Job? = null
     private var lastSnapshot: ServerSnapshot? = null
-    private var openDashboardOnResume = false
+
+    /** Guards the toggle group so programmatic state changes don't look like user input. */
+    private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,11 +67,15 @@ class MainActivity : AppCompatActivity() {
 
         bindViews()
         wireActions()
+        renderReasoning(AppPrefs.reasoningLevel(this))
+        swBubble.isChecked = AppPrefs.bubbleEnabled(this)
 
-        openDashboardOnResume = intent?.getBooleanExtra(EXTRA_OPEN_DASHBOARD, false) == true
-
-        // A router app should be serving when it is opened; the service is what keeps it alive.
-        ProxyService.start(this)
+        // Deliberately conditional: launching the screen must not start the server. The
+        // service is only invited in when the user wants the router or the bubble.
+        val wantsBubble = AppPrefs.bubbleEnabled(this) && OverlayPermission.canDrawOverlays(this)
+        if (AppPrefs.desiredRunning(this) || wantsBubble) {
+            ProxyService.start(this)
+        }
     }
 
     private fun bindViews() {
@@ -70,39 +89,117 @@ class MainActivity : AppCompatActivity() {
         tvOverlayState = findViewById(R.id.tvOverlayState)
         tvNotificationsState = findViewById(R.id.tvNotificationsState)
         tvBatteryState = findViewById(R.id.tvBatteryState)
+        tvCooling = findViewById(R.id.tvCooling)
+        tvBootLog = findViewById(R.id.tvBootLog)
+        tvReasoningState = findViewById(R.id.tvReasoningState)
+        tvBubbleState = findViewById(R.id.tvBubbleState)
+
+        btnStart = findViewById(R.id.btnStart)
+        btnStop = findViewById(R.id.btnStop)
+        btnRestart = findViewById(R.id.btnRestart)
+        toggleReasoning = findViewById(R.id.toggleReasoning)
+        swBubble = findViewById(R.id.swBubble)
     }
 
     private fun wireActions() {
-        findViewById<Button>(R.id.btnStartService).setOnClickListener {
+        btnStart.setOnClickListener {
             ProxyService.send(this, ProxyService.ACTION_START_SERVER)
             refresh()
         }
-        findViewById<Button>(R.id.btnStopService).setOnClickListener {
+        btnStop.setOnClickListener {
             ProxyService.send(this, ProxyService.ACTION_STOP_SERVER)
             refresh()
         }
-        findViewById<Button>(R.id.btnRefresh).setOnClickListener { refresh() }
+        btnRestart.setOnClickListener {
+            ProxyService.send(this, ProxyService.ACTION_RESTART_SERVER)
+            refresh()
+        }
+        findViewById<MaterialButton>(R.id.btnRefresh).setOnClickListener { refresh() }
 
-        findViewById<Button>(R.id.btnOpenDashboard).setOnClickListener { openDashboard() }
-
-        findViewById<Button>(R.id.btnGrantOverlay).setOnClickListener {
-            OverlayPermission.requestOverlay(this)
-        }
-        findViewById<Button>(R.id.btnGrantNotifications).setOnClickListener {
-            OverlayPermission.requestNotifications(this)
-        }
-        findViewById<Button>(R.id.btnIgnoreBattery).setOnClickListener {
-            OverlayPermission.requestIgnoreBatteryOptimizations(this)
-        }
-        findViewById<Button>(R.id.btnCopyKey).setOnClickListener {
-            val key = lastSnapshot?.apiKey
-            if (key.isNullOrEmpty()) {
+        findViewById<MaterialButton>(R.id.btnCopyUrl).setOnClickListener {
+            val url = lastSnapshot?.takeIf { it.running }?.baseUrl
+            if (url.isNullOrBlank()) {
                 Toast.makeText(this, R.string.value_unknown, Toast.LENGTH_SHORT).show()
             } else {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.label_api_key), key))
+                copyToClipboard(url)
+                Toast.makeText(this, R.string.toast_copied_url, Toast.LENGTH_SHORT).show()
+            }
+        }
+        findViewById<MaterialButton>(R.id.btnCopyKey).setOnClickListener {
+            val key = lastSnapshot?.apiKey
+            if (key.isNullOrBlank()) {
+                Toast.makeText(this, R.string.value_unknown, Toast.LENGTH_SHORT).show()
+            } else {
+                copyToClipboard(key)
                 Toast.makeText(this, R.string.toast_copied, Toast.LENGTH_SHORT).show()
             }
+        }
+
+        toggleReasoning.addOnButtonCheckedListener { _, checkedId, isChecked ->
+            if (!isChecked || rendering) return@addOnButtonCheckedListener
+            applyReasoning(levelForButton(checkedId))
+        }
+
+        swBubble.setOnCheckedChangeListener { _, isChecked ->
+            AppPrefs.setBubbleEnabled(this, isChecked)
+            if (isChecked && !OverlayPermission.canDrawOverlays(this)) {
+                Toast.makeText(this, R.string.toast_bubble_permission, Toast.LENGTH_LONG).show()
+                OverlayPermission.requestOverlay(this)
+            }
+            // The service owns the bubble: ask it to re-evaluate now that the pref changed.
+            if (NodeRuntime.isStarted()) {
+                ProxyService.send(this, ProxyService.ACTION_REFRESH_BUBBLE)
+            }
+            renderBubbleState()
+        }
+
+        findViewById<MaterialButton>(R.id.btnGrantOverlay).setOnClickListener {
+            OverlayPermission.requestOverlay(this)
+        }
+        findViewById<MaterialButton>(R.id.btnGrantNotifications).setOnClickListener {
+            OverlayPermission.requestNotifications(this)
+        }
+        findViewById<MaterialButton>(R.id.btnIgnoreBattery).setOnClickListener {
+            OverlayPermission.requestIgnoreBatteryOptimizations(this)
+        }
+    }
+
+    private fun levelForButton(buttonId: Int): ReasoningLevel = when (buttonId) {
+        R.id.btnReasonLow -> ReasoningLevel.LOW
+        R.id.btnReasonMedium -> ReasoningLevel.MEDIUM
+        R.id.btnReasonHigh -> ReasoningLevel.HIGH
+        else -> ReasoningLevel.OFF
+    }
+
+    private fun buttonForLevel(level: ReasoningLevel): Int = when (level) {
+        ReasoningLevel.LOW -> R.id.btnReasonLow
+        ReasoningLevel.MEDIUM -> R.id.btnReasonMedium
+        ReasoningLevel.HIGH -> R.id.btnReasonHigh
+        ReasoningLevel.OFF -> R.id.btnReasonOff
+    }
+
+    /** Persist the choice, then push it to the running server (no-op when it isn't up yet). */
+    private fun applyReasoning(level: ReasoningLevel) {
+        AppPrefs.setReasoningLevel(this, level)
+        renderReasoning(level)
+        lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) { ServerControl.setReasoning(level.wireValue) }
+            if (snapshot != null) {
+                lastSnapshot = snapshot
+                render(snapshot)
+                Toast.makeText(this@MainActivity, R.string.toast_reasoning_saved, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun renderReasoning(level: ReasoningLevel) {
+        rendering = true
+        toggleReasoning.check(buttonForLevel(level))
+        rendering = false
+        tvReasoningState.text = if (level == ReasoningLevel.OFF) {
+            getString(R.string.reasoning_state_off)
+        } else {
+            getString(R.string.reasoning_state_on, level.wireValue)
         }
     }
 
@@ -110,13 +207,11 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         updatePermissionRows()
         startPolling()
-        if (openDashboardOnResume) {
-            openDashboardOnResume = false
-            // Give the control endpoint a moment before opening the browser.
-            lifecycleScope.launch {
-                delay(600)
-                openDashboard()
-            }
+
+        // Coming back from the overlay settings screen is the moment the bubble becomes
+        // possible; this is the retry that was missing before.
+        if (NodeRuntime.isStarted() && OverlayPermission.canDrawOverlays(this)) {
+            ProxyService.send(this, ProxyService.ACTION_REFRESH_BUBBLE)
         }
     }
 
@@ -126,15 +221,13 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        if (intent.getBooleanExtra(EXTRA_OPEN_DASHBOARD, false)) openDashboard()
-    }
-
-    private fun refresh() {
-        lifecycleScope.launch {
-            render(withContext(Dispatchers.IO) { ServerControl.snapshot() })
-        }
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        updatePermissionRows()
     }
 
     private fun startPolling() {
@@ -147,12 +240,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun refresh() {
+        lifecycleScope.launch {
+            render(withContext(Dispatchers.IO) { ServerControl.snapshot() })
+            tvBootLog.text = withContext(Dispatchers.IO) {
+                ServerControl.bootLogTail(this@MainActivity, BOOT_LOG_LINES)
+                    .ifBlank { getString(R.string.boot_log_hint_short) }
+            }
+        }
+    }
+
     private fun render(snapshot: ServerSnapshot?) {
         lastSnapshot = snapshot
 
+        val running = snapshot?.running == true
         val (label, colorRes) = when {
             snapshot == null -> getString(R.string.status_unreachable) to R.color.status_stopped
-            snapshot.running -> getString(R.string.status_running) to R.color.status_running
+            running -> getString(R.string.status_running) to R.color.status_running
             snapshot.starting -> getString(R.string.status_starting) to R.color.status_starting
             snapshot.lastError != null -> getString(R.string.status_unreachable) to R.color.status_failed
             else -> getString(R.string.status_stopped) to R.color.status_stopped
@@ -160,10 +264,15 @@ class MainActivity : AppCompatActivity() {
         tvStatus.text = label
         tvStatus.setTextColor(ContextCompat.getColor(this, colorRes))
 
+        // Start is meaningless while serving; Stop is meaningless while already stopped.
+        btnStart.isEnabled = !running
+        btnStop.isEnabled = running
+        btnRestart.isEnabled = snapshot != null
+
         tvPort.text = snapshot?.apiPort?.toString() ?: getString(R.string.value_unknown)
         tvModels.text = snapshot?.models?.takeIf { it > 0 }?.toString() ?: getString(R.string.value_unknown)
         tvUptime.text = formatUptime(snapshot?.uptimeMs ?: 0L)
-        tvBaseUrl.text = snapshot?.takeIf { it.running }?.baseUrl ?: getString(R.string.value_unknown)
+        tvBaseUrl.text = snapshot?.takeIf { running }?.baseUrl ?: getString(R.string.value_unknown)
         tvApiKey.text = snapshot?.apiKey ?: getString(R.string.value_unknown)
 
         val error = snapshot?.lastError
@@ -173,6 +282,42 @@ class MainActivity : AppCompatActivity() {
             tvBootError.visibility = TextView.VISIBLE
             tvBootError.text = getString(R.string.boot_failed_title) + "\n" + error
         }
+
+        renderCooling(snapshot)
+
+        // The server is the source of truth for reasoning once it is up (it survives a
+        // service restart), so mirror it back into the toggle.
+        val serverLevel = ReasoningLevel.fromWire(snapshot?.reasoningEffort)
+        if (NodeRuntime.isStarted() && serverLevel != AppPrefs.reasoningLevel(this)) {
+            AppPrefs.setReasoningLevel(this, serverLevel)
+            renderReasoning(serverLevel)
+        } else if (snapshot == null) {
+            renderReasoning(AppPrefs.reasoningLevel(this))
+        }
+    }
+
+    private fun renderCooling(snapshot: ServerSnapshot?) {
+        val cooling = snapshot?.coolingDown.orEmpty()
+        if (cooling.isEmpty()) {
+            tvCooling.text = getString(R.string.quota_none)
+            return
+        }
+        val lines = StringBuilder(getString(R.string.quota_cooling))
+        for (entry in cooling.take(8)) {
+            lines.append('\n').append(getString(R.string.quota_item, entry.model, entry.secondsLeft))
+        }
+        tvCooling.text = lines.toString()
+    }
+
+    private fun renderBubbleState() {
+        val enabled = AppPrefs.bubbleEnabled(this)
+        val permitted = OverlayPermission.canDrawOverlays(this)
+        tvBubbleState.text = when {
+            !enabled -> getString(R.string.bubble_off)
+            !permitted -> getString(R.string.bubble_no_permission)
+            else -> getString(R.string.bubble_on)
+        }
+        swBubble.isChecked = enabled
     }
 
     private fun formatUptime(uptimeMs: Long): String {
@@ -204,34 +349,20 @@ class MainActivity : AppCompatActivity() {
             findViewById(R.id.btnIgnoreBattery),
             OverlayPermission.isIgnoringBatteryOptimizations(this),
         )
+        renderBubbleState()
     }
 
-    private fun setPermissionRow(stateView: TextView, action: Button, granted: Boolean) {
+    private fun setPermissionRow(stateView: TextView, action: MaterialButton, granted: Boolean) {
         stateView.text = getString(if (granted) R.string.permission_granted else R.string.permission_missing)
         stateView.setTextColor(
-            ContextCompat.getColor(this, if (granted) R.color.status_running else R.color.status_starting)
+            ContextCompat.getColor(this, if (granted) R.color.status_running else R.color.status_stopped),
         )
         action.isEnabled = !granted
+        action.alpha = if (granted) 0.5f else 1f
     }
 
-    private fun openDashboard() {
-        val port = lastSnapshot?.apiPort
-            ?: intent?.getIntExtra(EXTRA_API_PORT, ServerControl.DEFAULT_API_PORT)
-            ?: ServerControl.DEFAULT_API_PORT
-        val uri = Uri.parse("http://127.0.0.1:$port/")
-        val browser = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { startActivity(browser) }
-            .onFailure {
-                Toast.makeText(this, R.string.status_unreachable, Toast.LENGTH_SHORT).show()
-            }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == OverlayPermission.REQUEST_NOTIFICATIONS) updatePermissionRows()
+    private fun copyToClipboard(value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.label_api_key), value))
     }
 }

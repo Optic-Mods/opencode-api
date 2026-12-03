@@ -55,12 +55,41 @@ export function startServer(basePort = config.port) {
   });
 }
 
-export function stopServer(server) {
+/**
+ * Stops the HTTP server and resolves only once it is really down.
+ *
+ * `server.close()` fires its callback when EVERY connection has ended, so a single open
+ * SSE stream (any streaming client) kept this promise pending forever. On Android that
+ * surfaced as "the server can't be stopped": POST /stop hung, the Kotlin client hit its
+ * 4 s timeout, got null and painted the UI as FAILED.
+ *
+ * So: stop accepting first, allow a grace period for in-flight requests, then destroy
+ * whatever is left. This promise always settles.
+ *
+ * @param {import("node:http").Server|null} server
+ * @param {{ timeoutMs?: number }} [opts] grace period before force-destroying connections
+ */
+export function stopServer(server, { timeoutMs = 1_500 } = {}) {
   return new Promise((resolve) => {
     if (!server) return resolve();
-    server.close(() => {
+
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       resolve();
-    });
+    };
+
+    const timer = setTimeout(() => {
+      // Long-lived streams (SSE) never end on their own; kill them so the port is freed.
+      server.closeAllConnections?.();
+      finish();
+    }, timeoutMs);
+    timer.unref?.();
+
+    server.close(finish);
+    // Idle keep-alive sockets would otherwise hold the listener open.
     server.closeIdleConnections?.();
   });
 }

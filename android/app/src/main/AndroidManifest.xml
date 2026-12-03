@@ -17,6 +17,9 @@
     <!-- Asked explicitly from the UI: OEM killers reap the service without it. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Lets the JobScheduler watchdog survive a reboot (setPersisted(true)). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -49,5 +52,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Local OpenAI-compatible API router and its floating status control" />
         </service>
+
+        <!--
+          Periodic watchdog: the only platform mechanism that survives Doze and OEM "battery
+          savers" killing a foreground service. It re-arms ProxyService, but only while the
+          user still wants the router running (cancelled on Stop).
+        -->
+        <service
+            android:name=".RouterWatchdog"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

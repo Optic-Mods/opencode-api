@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Single scrolling status page. Ids here are the contract used by MainActivity.kt. -->
+<!--
+  Native dashboard (replaces the browser GUI on device; the embedded server runs with
+  SERVE_WEB=0). Every id here is the contract used by MainActivity.bindViews().
+-->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
@@ -12,37 +15,187 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textColor="@color/on_surface"
-            android:textSize="24sp"
-            android:textStyle="bold" />
-
-        <TextView
+        <!-- ===================== Header ===================== -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="2dp"
-            android:text="@string/app_tagline"
-            android:textColor="@color/on_surface_muted"
-            android:textSize="13sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <!-- ============ Server status ============ -->
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_name"
+                    android:textColor="@color/on_surface"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/app_tagline"
+                    android:textColor="@color/on_surface_muted"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/status_pill"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="@string/status_stopped"
+                android:textColor="@color/status_stopped"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- ===================== Controls ===================== -->
         <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            app:cardCornerRadius="14dp"
-            app:cardElevation="0dp"
-            app:strokeColor="@color/outline"
-            app:strokeWidth="1dp">
+            android:layout_marginTop="14dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
-                android:padding="16dp">
+                android:padding="14dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnStart"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/button_start_short" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnStop"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="@string/button_stop_short" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRestart"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="@string/button_restart_short" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="10dp"
+                    android:background="@color/outline" />
+
+                <LinearLayout style="@style/Widget.Opapi.Row">
+                    <TextView
+                        style="@style/Widget.Opapi.RowLabel"
+                        android:text="@string/label_port" />
+
+                    <TextView
+                        android:id="@+id/tvPort"
+                        style="@style/Widget.Opapi.RowValue"
+                        android:text="@string/value_unknown" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/Widget.Opapi.Row">
+                    <TextView
+                        style="@style/Widget.Opapi.RowLabel"
+                        android:text="@string/label_models" />
+
+                    <TextView
+                        android:id="@+id/tvModels"
+                        style="@style/Widget.Opapi.RowValue"
+                        android:text="@string/value_unknown" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/Widget.Opapi.Row">
+                    <TextView
+                        style="@style/Widget.Opapi.RowLabel"
+                        android:text="@string/label_uptime" />
+
+                    <TextView
+                        android:id="@+id/tvUptime"
+                        style="@style/Widget.Opapi.RowValue"
+                        android:text="@string/value_unknown" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvBootError"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/status_failed"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- ===================== Connection ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="14dp">
+
+                <TextView
+                    style="@style/Widget.Opapi.SectionTitle"
+                    android:text="@string/section_connection" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/tvBaseUrl"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/value_unknown"
+                        android:textColor="@color/on_surface"
+                        android:textIsSelectable="true"
+                        android:textSize="13sp" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCopyUrl"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:text="@string/button_copy_key" />
+                </LinearLayout>
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -51,379 +204,321 @@
                     android:orientation="horizontal">
 
                     <TextView
+                        android:id="@+id/tvApiKey"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/status_heading"
-                        android:textColor="@color/on_surface"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-
-                    <TextView
-                        android:id="@+id/tvStatus"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/status_stopped"
-                        android:textColor="@color/status_stopped"
-                        android:textSize="15sp"
-                        android:textStyle="bold" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:layout_marginTop="12dp"
-                    android:layout_marginBottom="12dp"
-                    android:background="@color/outline" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/label_port"
-                        android:textColor="@color/on_surface_muted"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/tvPort"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
                         android:text="@string/value_unknown"
                         android:textColor="@color/on_surface"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/label_models"
-                        android:textColor="@color/on_surface_muted"
+                        android:textIsSelectable="true"
                         android:textSize="13sp" />
 
-                    <TextView
-                        android:id="@+id/tvModels"
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnCopyKey"
+                        style="@style/Widget.Material3.Button.TextButton"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="@color/on_surface"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/label_uptime"
-                        android:textColor="@color/on_surface_muted"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/tvUptime"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="@color/on_surface"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="@string/label_endpoint"
-                        android:textColor="@color/on_surface_muted"
-                        android:textSize="13sp" />
-
-                    <TextView
-                        android:id="@+id/tvBaseUrl"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="@string/value_unknown"
-                        android:textColor="@color/on_surface"
-                        android:textSize="13sp"
-                        android:textIsSelectable="true" />
+                        android:minWidth="0dp"
+                        android:text="@string/button_copy_key" />
                 </LinearLayout>
 
                 <TextView
-                    android:id="@+id/tvBootError"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:textColor="@color/status_failed"
-                    android:textSize="12sp"
-                    android:visibility="gone" />
+                    android:layout_marginTop="6dp"
+                    android:text="@string/connection_hint"
+                    android:textColor="@color/on_surface_muted"
+                    android:textSize="11sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- ============ Service controls ============ -->
-        <LinearLayout
+        <!-- ===================== Reasoning ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStartService"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/button_start_service" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnStopService"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:layout_weight="1"
-                android:text="@string/button_stop_service" />
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnOpenDashboard"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:text="@string/button_open_dashboard" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnRefresh"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/button_refresh" />
-
-        <!-- ============ Permissions ============ -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:text="@string/section_permissions"
-            android:textColor="@color/on_surface"
-            android:textSize="15sp"
-            android:textStyle="bold" />
-
-        <!-- Floating bubble -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:orientation="vertical">
+            android:layout_marginTop="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:orientation="vertical"
+                android:padding="14dp">
 
                 <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/permission_overlay_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="14sp" />
+                    style="@style/Widget.Opapi.SectionTitle"
+                    android:text="@string/section_reasoning" />
 
                 <TextView
-                    android:id="@+id/tvOverlayState"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/permission_missing"
-                    android:textColor="@color/status_starting"
-                    android:textSize="12sp" />
+                    android:layout_marginTop="2dp"
+                    android:text="@string/reasoning_hint"
+                    android:textColor="@color/on_surface_muted"
+                    android:textSize="11sp" />
+
+                <com.google.android.material.button.MaterialButtonToggleGroup
+                    android:id="@+id/toggleReasoning"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    app:selectionRequired="true"
+                    app:singleSelection="true">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReasonOff"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/reasoning_off" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReasonLow"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/reasoning_low" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReasonMedium"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/reasoning_medium" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnReasonHigh"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/reasoning_high" />
+                </com.google.android.material.button.MaterialButtonToggleGroup>
+
+                <TextView
+                    android:id="@+id/tvReasoningState"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/on_surface_muted"
+                    android:textSize="11sp" />
             </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/permission_overlay_body"
-                android:textColor="@color/on_surface_muted"
-                android:textSize="12sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnGrantOverlay"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/button_grant_overlay" />
-        </LinearLayout>
-
-        <!-- Notifications -->
-        <LinearLayout
+        <!-- ===================== Bubble ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="vertical">
+            android:layout_marginTop="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="14dp">
 
-                <TextView
+                <LinearLayout
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="@string/permission_notifications_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="14sp" />
+                    android:orientation="vertical">
 
-                <TextView
-                    android:id="@+id/tvNotificationsState"
+                    <TextView
+                        style="@style/Widget.Opapi.SectionTitle"
+                        android:text="@string/section_bubble" />
+
+                    <TextView
+                        android:id="@+id/tvBubbleState"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/on_surface_muted"
+                        android:textSize="11sp" />
+                </LinearLayout>
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swBubble"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/permission_missing"
-                    android:textColor="@color/status_starting"
-                    android:textSize="12sp" />
+                    android:layout_height="wrap_content" />
             </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/permission_notifications_body"
-                android:textColor="@color/on_surface_muted"
-                android:textSize="12sp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnGrantNotifications"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/button_grant_notifications" />
-        </LinearLayout>
-
-        <!-- Battery optimisation -->
-        <LinearLayout
+        <!-- ===================== Models / rate limits ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:orientation="vertical">
+            android:layout_marginTop="12dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal">
+                android:orientation="vertical"
+                android:padding="14dp">
 
                 <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/permission_battery_title"
-                    android:textColor="@color/on_surface"
-                    android:textSize="14sp" />
+                    style="@style/Widget.Opapi.SectionTitle"
+                    android:text="@string/section_quota" />
 
                 <TextView
-                    android:id="@+id/tvBatteryState"
-                    android:layout_width="wrap_content"
+                    android:id="@+id/tvCooling"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/permission_missing"
-                    android:textColor="@color/status_starting"
+                    android:layout_marginTop="6dp"
+                    android:text="@string/quota_none"
+                    android:textColor="@color/on_surface_muted"
                     android:textSize="12sp" />
             </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-            <TextView
+        <!-- ===================== Permissions ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="@string/permission_battery_body"
-                android:textColor="@color/on_surface_muted"
-                android:textSize="12sp" />
+                android:orientation="vertical"
+                android:padding="14dp">
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnIgnoreBattery"
-                style="@style/Widget.Material3.Button.OutlinedButton"
+                <TextView
+                    style="@style/Widget.Opapi.SectionTitle"
+                    android:text="@string/section_permissions" />
+
+                <!-- Overlay -->
+                <LinearLayout style="@style/Widget.Opapi.PermissionRow">
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Widget.Opapi.RowValue"
+                            android:text="@string/permission_overlay_title" />
+
+                        <TextView
+                            android:id="@+id/tvOverlayState"
+                            style="@style/Widget.Opapi.PermissionState" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnGrantOverlay"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:text="@string/button_grant" />
+                </LinearLayout>
+
+                <!-- Notifications -->
+                <LinearLayout style="@style/Widget.Opapi.PermissionRow">
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Widget.Opapi.RowValue"
+                            android:text="@string/permission_notifications_title" />
+
+                        <TextView
+                            android:id="@+id/tvNotificationsState"
+                            style="@style/Widget.Opapi.PermissionState" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnGrantNotifications"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:text="@string/button_grant" />
+                </LinearLayout>
+
+                <!-- Battery -->
+                <LinearLayout style="@style/Widget.Opapi.PermissionRow">
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            style="@style/Widget.Opapi.RowValue"
+                            android:text="@string/permission_battery_title" />
+
+                        <TextView
+                            android:id="@+id/tvBatteryState"
+                            style="@style/Widget.Opapi.PermissionState" />
+                    </LinearLayout>
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnIgnoreBattery"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:text="@string/button_grant" />
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- ===================== Diagnostics ===================== -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Widget.Opapi.Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp">
+
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
-                android:text="@string/button_ignore_battery" />
-        </LinearLayout>
+                android:orientation="vertical"
+                android:padding="14dp">
 
-        <!-- ============ Connection ============ -->
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:text="@string/section_connection"
-            android:textColor="@color/on_surface"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="8dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+                    <TextView
+                        style="@style/Widget.Opapi.SectionTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/section_diagnostics" />
 
-            <TextView
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="@string/label_api_key"
-                android:textColor="@color/on_surface_muted"
-                android:textSize="13sp" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnRefresh"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minWidth="0dp"
+                        android:text="@string/button_refresh" />
+                </LinearLayout>
 
-            <TextView
-                android:id="@+id/tvApiKey"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:fontFamily="monospace"
-                android:text="@string/value_unknown"
-                android:textColor="@color/on_surface"
-                android:textSize="13sp"
-                android:textIsSelectable="true" />
+                <TextView
+                    android:id="@+id/tvBootLog"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:fontFamily="monospace"
+                    android:text="@string/boot_log_hint_short"
+                    android:textColor="@color/on_surface_muted"
+                    android:textIsSelectable="true"
+                    android:textSize="10sp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnCopyKey"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="4dp"
-                android:minWidth="0dp"
-                android:text="@string/button_copy_key" />
-        </LinearLayout>
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/connection_hint"
-            android:textColor="@color/on_surface_muted"
-            android:textSize="12sp" />
-
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:layout_marginBottom="8dp"
-            android:text="@string/boot_log_hint_short"
-            android:textColor="@color/on_surface_muted"
-            android:textSize="11sp" />
     </LinearLayout>
 </ScrollView>

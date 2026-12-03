@@ -43,6 +43,8 @@ const ALLOWED_ARG_KEYS = new Set([
   "AUTOSTART",
   "LOCAL_API_KEY",
   "DEBUG",
+  // The Android app renders a native dashboard, so it passes SERVE_WEB=0.
+  "SERVE_WEB",
 ]);
 for (const raw of process.argv.slice(2)) {
   const match = /^--([A-Z_]+)=(.*)$/.exec(raw);
@@ -89,6 +91,8 @@ const state = {
   lastError: null,
   models: 0,
   catalogOrigin: null,
+  // Injected into requests that don't specify their own reasoning effort.
+  reasoningEffort: "",
 };
 
 /** @type {import("node:http").Server|null} */
@@ -195,6 +199,7 @@ async function snapshot() {
     lastError: state.lastError,
     apiKey,
     bootLogPath,
+    reasoningEffort: state.reasoningEffort,
     health,
   };
 }
@@ -207,6 +212,32 @@ function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
   res.end(body);
+}
+
+/** Reads a small JSON body (the control API only ever receives tiny payloads). */
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error("control body too large"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("control body is not valid JSON"));
+      }
+    });
+    req.on("error", reject);
+  });
 }
 
 function isAuthorized(req) {
@@ -224,6 +255,25 @@ const controlServer = http.createServer(async (req, res) => {
     if (route === "GET /state") return sendJson(res, 200, await snapshot());
     if (route === "POST /start") return sendJson(res, 200, await startApi());
     if (route === "POST /stop") return sendJson(res, 200, await stopApi());
+    // Restart = stop then start. The Node runtime itself stays alive (it cannot restart
+    // in-process), only the HTTP listener is rebuilt.
+    if (route === "POST /restart") {
+      await stopApi();
+      return sendJson(res, 200, await startApi());
+    }
+    // Server-side default reasoning effort, driven by the Kotlin dashboard.
+    // "" clears it so each client's own setting wins again.
+    if (route === "POST /reasoning") {
+      const payload = await readJsonBody(req);
+      const raw = typeof payload.effort === "string" ? payload.effort.trim().toLowerCase() : "";
+      const allowed = new Set(["", "low", "medium", "high"]);
+      state.reasoningEffort = allowed.has(raw) ? raw : "";
+      // Imported lazily like the other src/ modules so config is read once, after env setup.
+      const { config } = await import("./src/config.js");
+      config.defaultReasoningEffort = state.reasoningEffort;
+      logBoot("info", "reasoning default updated", { effort: state.reasoningEffort || "(client decides)" });
+      return sendJson(res, 200, await snapshot());
+    }
     return sendJson(res, 404, { error: "not_found", route });
   } catch (err) {
     logBoot("error", "control api error", { error: err?.message });

@@ -14,6 +14,8 @@
     <string name="notification_action_dashboard">Dashboard</string>
     <string name="notification_action_start">Start</string>
     <string name="notification_action_stop">Stop</string>
+    <string name="notification_action_restart">Restart</string>
+    <string name="notification_action_quit">Quit</string>
 
     <!-- Main screen -->
     <string name="status_heading">Server status</string>
@@ -70,4 +72,39 @@
     <!-- Boot / errors -->
     <string name="boot_failed_title">Node runtime failed to start</string>
     <string name="boot_log_hint">Details were written to %1$s and to `adb logcat -s opapi-node`.</string>
+
+    <!-- Dashboard controls -->
+    <string name="button_start_short">Start</string>
+    <string name="button_stop_short">Stop</string>
+    <string name="button_restart_short">Restart</string>
+    <string name="button_grant">Grant</string>
+
+    <!-- Reasoning -->
+    <string name="section_reasoning">Reasoning</string>
+    <string name="reasoning_hint">Default \'reasoning effort\' for requests that don\'t set their own. Each client can still override it per request.</string>
+    <string name="reasoning_off">Off</string>
+    <string name="reasoning_low">Low</string>
+    <string name="reasoning_medium">Medium</string>
+    <string name="reasoning_high">High</string>
+    <string name="reasoning_state_off">Off — clients decide per request</string>
+    <string name="reasoning_state_on">Injected as reasoning_effort=%1$s when a request sets none</string>
+    <string name="reasoning_needs_server">Start the router to apply this</string>
+
+    <!-- Bubble -->
+    <string name="section_bubble">Floating bubble</string>
+    <string name="bubble_on">Shown over other apps</string>
+    <string name="bubble_off">Hidden</string>
+    <string name="bubble_no_permission">Needs “Display over other apps”</string>
+    <string name="toast_bubble_permission">Grant “Display over other apps” to show the bubble</string>
+
+    <!-- Quota / models -->
+    <string name="section_quota">Models &amp; rate limits</string>
+    <string name="quota_none">No model is cooling down.</string>
+    <string name="quota_cooling">Cooling down until quota resets:</string>
+    <string name="quota_item">• %1$s — %2$ds left</string>
+
+    <!-- Diagnostics -->
+    <string name="section_diagnostics">Diagnostics</string>
+    <string name="toast_copied_url">Base URL copied</string>
+    <string name="toast_reasoning_saved">Reasoning default saved</string>
 </resources>

@@ -120,8 +120,11 @@ export async function handleRequest(req, res) {
     return res.end(body);
   }
 
-  // Web GUI HTML Page
+  // Web GUI HTML Page (disabled on Android via SERVE_WEB=0: the app has a native dashboard)
   if (method === "GET" && (pathname === "/" || pathname === "/gui")) {
+    if (!config.serveWeb) {
+      return sendJsonError(res, 404, "Web GUI disabled (native dashboard)", "not_found");
+    }
     try {
       const html = getWebHtml();
       res.writeHead(200, {
@@ -136,6 +139,9 @@ export async function handleRequest(req, res) {
 
   // PWA Manifest
   if (method === "GET" && pathname === "/manifest.json") {
+    if (!config.serveWeb) {
+      return sendJsonError(res, 404, "Web GUI disabled (native dashboard)", "not_found");
+    }
     try {
       const manifest = fs.readFileSync(path.join(config.webDir || __dirname, "../web/manifest.json"), "utf8");
       res.writeHead(200, {
@@ -151,6 +157,9 @@ export async function handleRequest(req, res) {
 
   // Service Worker
   if (method === "GET" && pathname === "/sw.js") {
+    if (!config.serveWeb) {
+      return sendJsonError(res, 404, "Web GUI disabled (native dashboard)", "not_found");
+    }
     try {
       const sw = fs.readFileSync(path.join(config.webDir || __dirname, "../web/sw.js"), "utf8");
       res.writeHead(200, {
@@ -386,6 +395,18 @@ export async function handleRequest(req, res) {
     const requestedModel = parsedBody?.model;
     if (!requestedModel || typeof requestedModel !== "string") {
       return sendJsonError(res, 400, "Missing required 'model' parameter", "invalid_request_error");
+    }
+
+    // Server-side default reasoning (set from the Android dashboard via POST /reasoning).
+    // It only fills in when the client said nothing, so per-request control always wins.
+    if (config.defaultReasoningEffort) {
+      const clientChoseReasoning =
+        parsedBody.reasoning_effort !== undefined ||
+        parsedBody.reasoning !== undefined ||
+        parsedBody.thinking !== undefined;
+      if (!clientChoseReasoning) {
+        parsedBody.reasoning_effort = config.defaultReasoningEffort;
+      }
     }
 
     const clientIP = getClientIP(req);

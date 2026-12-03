@@ -96,7 +96,12 @@ object NodeRuntime {
             "--CONTROL_PORT=$controlPort",
             "--CONTROL_TOKEN=$controlToken",
             "--BOOT_LOG=${File(dataDir, "opapi-boot.log").absolutePath}",
-            "--AUTOSTART=1",
+            // Kotlin owns the run state: the service starts the HTTP listener explicitly via
+            // POST /start when the user asked for it. AUTOSTART=1 was why the server came up
+            // on every process start whether the user wanted it or not.
+            "--AUTOSTART=0",
+            // The app has a native dashboard; don't serve the browser GUI on device.
+            "--SERVE_WEB=0",
         )
 
         Thread({

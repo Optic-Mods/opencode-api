@@ -8,6 +8,13 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** One model the upstream has told us is out of quota, with time remaining. */
+data class Cooldown(
+    val model: String,
+    val upstream: String,
+    val secondsLeft: Long,
+)
+
 /** Immutable view of the embedded router, as reported by the bootstrap's control API. */
 data class ServerSnapshot(
     val running: Boolean = false,
@@ -20,6 +27,9 @@ data class ServerSnapshot(
     val apiKey: String? = null,
     val runtime: String? = null,
     val version: String? = null,
+    /** Server-side default reasoning effort ("" = clients decide). */
+    val reasoningEffort: String = "",
+    val coolingDown: List<Cooldown> = emptyList(),
 ) {
     /** Base URL an OpenAI-compatible client should be pointed at. */
     val baseUrl: String
@@ -50,8 +60,20 @@ object ServerControl {
 
     fun stop(): ServerSnapshot? = request("POST", "/stop")?.let(::parse)
 
+    /** Rebuilds the HTTP listener without touching the Node runtime. */
+    fun restart(): ServerSnapshot? = request("POST", "/restart")?.let(::parse)
+
     fun toggle(currentlyRunning: Boolean): ServerSnapshot? =
         if (currentlyRunning) stop() else start()
+
+    /**
+     * Sets the server-side default `reasoning_effort` injected into requests that don't
+     * specify one. Empty string clears it (client decides).
+     */
+    fun setReasoning(effort: String): ServerSnapshot? {
+        val payload = JSONObject().put("effort", effort)
+        return request("POST", "/reasoning", payload.toString())?.let(::parse)
+    }
 
     /** Last [maxLines] lines of the bootstrap log, for the failure card in the UI. */
     fun bootLogTail(context: Context, maxLines: Int = 40): String {
@@ -62,7 +84,7 @@ object ServerControl {
         }.getOrDefault("")
     }
 
-    private fun request(method: String, path: String): JSONObject? {
+    private fun request(method: String, path: String, body: String? = null): JSONObject? {
         if (!NodeRuntime.isStarted() || NodeRuntime.hasExited()) return null
 
         var connection: HttpURLConnection? = null
@@ -79,7 +101,14 @@ object ServerControl {
                 }
                 if (method != "GET") {
                     doOutput = true
-                    setFixedLengthStreamingMode(0)
+                    if (body != null) {
+                        setRequestProperty("content-type", "application/json")
+                        val bytes = body.toByteArray(Charsets.UTF_8)
+                        setFixedLengthStreamingMode(bytes.size)
+                        outputStream.use { it.write(bytes) }
+                    } else {
+                        setFixedLengthStreamingMode(0)
+                    }
                 }
             }
 
@@ -112,7 +141,33 @@ object ServerControl {
             apiKey = json.optString("apiKey").takeIf { it.isMeaningful() },
             runtime = health?.optString("runtime")?.takeIf { it.isMeaningful() },
             version = health?.optString("version")?.takeIf { it.isMeaningful() },
+            reasoningEffort = json.optString("reasoningEffort").takeIf { it.isMeaningful() } ?: "",
+            coolingDown = parseCooldowns(health),
         )
+    }
+
+    /**
+     * `/health` carries `cooldowns.models` = [{ upstream, model, until, active, ... }].
+     * Only active entries matter here: they are the models the router will skip.
+     */
+    private fun parseCooldowns(health: JSONObject?): List<Cooldown> {
+        val models = health?.optJSONObject("cooldowns")?.optJSONArray("models") ?: return emptyList()
+        val now = System.currentTimeMillis()
+        val out = ArrayList<Cooldown>(models.length())
+        for (i in 0 until models.length()) {
+            val entry = models.optJSONObject(i) ?: continue
+            if (!entry.optBoolean("active", false)) continue
+            val model = entry.optString("model").takeIf { it.isMeaningful() } ?: continue
+            val secondsLeft = ((entry.optLong("until", 0L) - now) / 1000).coerceAtLeast(0L)
+            out.add(
+                Cooldown(
+                    model = model,
+                    upstream = entry.optString("upstream").takeIf { it.isMeaningful() } ?: "opencode",
+                    secondsLeft = secondsLeft,
+                ),
+            )
+        }
+        return out.sortedBy { it.secondsLeft }
     }
 
     /** org.json's optString returns "" for missing keys and the literal "null" for JSON nulls. */

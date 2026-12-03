@@ -35,6 +35,12 @@
 - CI layout: `android.yml` (push/PR) runs TWO parallel jobs, no `needs` — `checks` (npm test + `lintDebug -Popapi.lintStrict=true`) and `apk` (debug, no lint). `release.yml` is MANUAL only (`workflow_dispatch`) and release-only, no lint. Shared setup is the composite action `.github/actions/android-env`.
 - ABI splits are ON for EVERY build type: each APK carries its own ~19 MB `libnode.so`, so a universal APK would be ~200 MB. Output is `app-<abi>-<variant>.apk`; `-Popapi.abis=arm64-v8a` builds just one.
 - Signing: one uploaded keystore signs BOTH debug and release (`signingConfigs.opapi`), so debug APKs upgrade release installs. The `.jks` + `signing.properties` are gitignored because the repo is PUBLIC — never commit signing material. CI rebuilds them from `KEYSTORE_*` repo secrets and checks with `apksigner`.
+- **Kotlin owns the run state**, not the server: `AppPrefs.desiredRunning` is the single source of truth, Node is started with `--AUTOSTART=0`, and the listener is only started via `POST /start`. Never reintroduce unconditional `ProxyService.start()` from `onCreate` or `AUTOSTART=1` — that was the "server starts by itself" bug.
+- Control API (loopback, `android/nodejs-bootstrap/main.js`): `GET /state`, `POST /start|/stop|/restart|/reasoning`. `POST /restart` rebuilds the listener; the Node runtime itself is never restarted (impossible in-process).
+- `stopServer()` in `src/server.js` MUST keep its bounded wait (`closeAllConnections()` after a grace period). Plain `server.close()` never resolves while an SSE stream is open, which made Stop hang and the UI report FAILED. Regression test: `tests/stop-server.test.js`.
+- On device the app passes `--SERVE_WEB=0` and renders a native Kotlin dashboard; `src/web/` is kept for the Vercel deployment, so keep `tests/web-gui.test.js` green (default is `serveWeb: true`).
+- Reasoning: the dashboard sets a server-side default (`POST /reasoning` → `config.defaultReasoningEffort`), injected as `reasoning_effort` only when the request sets none, so per-request client control always wins.
+- The bubble is retried on every permission change (`ACTION_REFRESH_BUBBLE`); overlay permission can only be granted from system settings, so a one-shot `showBubble()` can never work. `RouterWatchdog` (JobScheduler) is what survives OEM kills — it is cancelled on Stop so a stopped router never resurrects.
 
 ## Publishing
 - Public repo: https://github.com/Optic-Mods/opencode-api (`origin`). The original upstream `zuher5/opencode-to-api` is kept as the `upstream` remote — do not push there.

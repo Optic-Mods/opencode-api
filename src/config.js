@@ -12,6 +12,12 @@ export const config = {
   dataDir: process.env.DATA_DIR || process.env.BANSOS_DATA_DIR || defaultDataDir,
   localApiKey: (process.env.LOCAL_API_KEY || process.env.BANSOS_API_KEY || "sk-2004").trim(),
   debug: process.env.DEBUG === "1" || process.env.BANSOS_DEBUG === "1",
+  // The Android app ships a native Kotlin dashboard and passes SERVE_WEB=0, so the browser
+  // GUI is not served on-device. Web deployments (Vercel) keep it enabled by default.
+  serveWeb: process.env.SERVE_WEB !== "0",
+  // Default reasoning effort injected into requests that don't specify one. Set at runtime by
+  // the dashboard (POST /reasoning on the control API), seeded from the environment here.
+  defaultReasoningEffort: (process.env.REASONING_EFFORT || "").trim().toLowerCase(),
   upstreamOpenCode: process.env.UPSTREAM_OPENCODE || "https://opencode.ai",
   upstreamOpenCodeInference: process.env.UPSTREAM_OPENCODE_INFERENCE || "https://opencode.ai/inference/v1",
   upstreamOpenCodeCatalog: process.env.UPSTREAM_OPENCODE_CATALOG || "https://opencode.ai/zen/v1",

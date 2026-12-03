@@ -41,6 +41,11 @@ class ProxyService : Service() {
         const val ACTION_STOP_SERVER = "dev.opapi.router.STOP_SERVER"
         const val ACTION_START_SERVER = "dev.opapi.router.START_SERVER"
         const val ACTION_TOGGLE_SERVER = "dev.opapi.router.TOGGLE_SERVER"
+        const val ACTION_RESTART_SERVER = "dev.opapi.router.RESTART_SERVER"
+        /** Re-evaluate bubble visibility (after the overlay permission changed). */
+        const val ACTION_REFRESH_BUBBLE = "dev.opapi.router.REFRESH_BUBBLE"
+        /** Tear the whole service down: no server, no bubble, no notification. */
+        const val ACTION_STOP_SERVICE = "dev.opapi.router.STOP_SERVICE"
 
         private const val CHANNEL_ID = "router_service"
         private const val NOTIFICATION_ID = 4201
@@ -83,12 +88,57 @@ class ProxyService : Service() {
         promoteToForeground(lastSnapshot)
 
         when (intent?.action) {
-            ACTION_STOP_SERVER -> scope.launch { applySnapshot(ServerControl.stop()) }
-            ACTION_START_SERVER -> scope.launch { ensureRuntimeThenStart() }
-            ACTION_TOGGLE_SERVER -> scope.launch {
-                val running = lastSnapshot?.running == true
-                applySnapshot(ServerControl.toggle(running))
+            // The user pressed Stop: record the intent FIRST, so nothing (not even a
+            // concurrent poll or a service restart) can bring the server back up.
+            ACTION_STOP_SERVER -> {
+                AppPrefs.setDesiredRunning(this, false)
+                RouterWatchdog.cancel(this)
+                scope.launch {
+                    applySnapshot(withContext(Dispatchers.IO) { ServerControl.stop() })
+                    maybeStopSelf()
+                }
             }
+
+            ACTION_START_SERVER -> {
+                AppPrefs.setDesiredRunning(this, true)
+                RouterWatchdog.schedule(this)
+                scope.launch { ensureRuntimeThenStart() }
+            }
+
+            ACTION_RESTART_SERVER -> scope.launch {
+                AppPrefs.setDesiredRunning(this@ProxyService, true)
+                RouterWatchdog.schedule(this@ProxyService)
+                ensureRuntime()
+                applySnapshot(withContext(Dispatchers.IO) { ServerControl.restart() })
+            }
+
+            ACTION_TOGGLE_SERVER -> {
+                val running = lastSnapshot?.running == true
+                AppPrefs.setDesiredRunning(this, !running)
+                if (running) RouterWatchdog.cancel(this) else RouterWatchdog.schedule(this)
+                scope.launch {
+                    val snapshot = withContext(Dispatchers.IO) {
+                        if (running) ServerControl.stop() else ServerControl.start()
+                    }
+                    applySnapshot(snapshot)
+                    if (running) maybeStopSelf()
+                }
+            }
+
+            // The overlay permission lives in system settings, so the Activity can only tell
+            // us about it after the user comes back. This is the retry that used to be missing.
+            ACTION_REFRESH_BUBBLE -> syncBubble()
+
+            ACTION_STOP_SERVICE -> {
+                AppPrefs.setDesiredRunning(this, false)
+                RouterWatchdog.cancel(this)
+                scope.launch {
+                    withContext(Dispatchers.IO) { ServerControl.stop() }
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+
             else -> ensureRuntime()
         }
 
@@ -113,20 +163,47 @@ class ProxyService : Service() {
             if (!ready) {
                 Log.e(TAG, "control endpoint never became available")
                 updateNotification(ServerSnapshot(lastError = "Node runtime did not start. See boot log."))
-                showBubble()
+                syncBubble()
                 bubble?.updateState(BubbleState.FAILED)
                 return@launch
             }
-            showBubble()
+            // The runtime being up says nothing about the server: AUTOSTART is off, so the
+            // listener exists only if the user wants it. Reconcile here, once, on every boot.
+            startServerIfDesired()
+            syncBubble()
             startPolling()
         }
+    }
+
+    /** Starts the HTTP listener only when the persisted intent says it should be running. */
+    private suspend fun startServerIfDesired() {
+        if (!AppPrefs.desiredRunning(this)) {
+            Log.i(TAG, "server left stopped: user intent is stopped")
+            return
+        }
+        RouterWatchdog.schedule(this)
+        val snapshot = withContext(Dispatchers.IO) { ServerControl.start() }
+        if (snapshot != null) applySnapshot(snapshot)
     }
 
     private fun ensureRuntimeThenStart() {
         ensureRuntime()
         scope.launch {
-            val ready = withContext(Dispatchers.IO) { ServerControl.start() }
-            if (ready != null) applySnapshot(ready)
+            startServerIfDesired()
+        }
+    }
+
+    /**
+     * The service is only worth running while it serves something: either the server is
+     * wanted, or the user asked for the bubble. Otherwise it releases the foreground slot
+     * instead of sitting there as a permanent notification.
+     */
+    private fun maybeStopSelf() {
+        val bubbleWanted = AppPrefs.bubbleEnabled(this) && OverlayPermission.canDrawOverlays(this)
+        if (!AppPrefs.desiredRunning(this) && !bubbleWanted) {
+            Log.i(TAG, "nothing left to serve; stopping service")
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
         }
     }
 
@@ -163,12 +240,33 @@ class ProxyService : Service() {
     // -----------------------------------------------------------------------
     // Bubble
     // -----------------------------------------------------------------------
-    private fun showBubble() {
-        if (bubble?.isShowing == true) return
-        if (!OverlayPermission.canDrawOverlays(this)) {
-            Log.i(TAG, "overlay permission not granted; bubble disabled")
+    /**
+     * Single source of truth for bubble visibility.
+     *
+     * This replaces the old one-shot `showBubble()`, which was only reachable from
+     * `ensureRuntime()` and bailed out silently when the overlay permission was missing.
+     * Because that permission can only be granted from system settings (i.e. *after* the
+     * service already started), the bubble could never appear on first run. Now every
+     * relevant event — runtime ready, permission result, pref toggle — calls this.
+     */
+    private fun syncBubble() {
+        val wanted = AppPrefs.bubbleEnabled(this)
+        val permitted = OverlayPermission.canDrawOverlays(this)
+
+        if (!wanted || !permitted) {
+            if (bubble?.isShowing == true) {
+                bubble?.hide()
+                bubble = null
+            }
+            Log.i(TAG, "bubble hidden (wanted=$wanted, permitted=$permitted)")
             return
         }
+
+        if (bubble?.isShowing == true) {
+            lastSnapshot?.let { applySnapshot(it) }
+            return
+        }
+
         val view = FloatingBubble(
             context = this,
             onTap = { openDashboard() },
@@ -177,21 +275,24 @@ class ProxyService : Service() {
         view.show()
         bubble = view
         lastSnapshot?.let { applySnapshot(it) }
+        Log.i(TAG, "bubble shown")
     }
 
     private fun toggleFromUi() {
+        val nowRunning = lastSnapshot?.running == true
+        val target = !nowRunning
+        AppPrefs.setDesiredRunning(this, target)
+        if (target) RouterWatchdog.schedule(this) else RouterWatchdog.cancel(this)
         scope.launch {
-            val running = lastSnapshot?.running == true
-            applySnapshot(ServerControl.toggle(running))
+            applySnapshot(withContext(Dispatchers.IO) { ServerControl.toggle(nowRunning) })
+            if (!target) maybeStopSelf()
         }
     }
 
     private fun openDashboard() {
-        val snapshot = lastSnapshot
+        // Tapping the bubble now opens the native dashboard; there is no web page to load.
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra(MainActivity.EXTRA_OPEN_DASHBOARD, true)
-            putExtra(MainActivity.EXTRA_API_PORT, snapshot?.apiPort ?: ServerControl.DEFAULT_API_PORT)
         }
         startActivity(intent)
     }
@@ -213,6 +314,15 @@ class ProxyService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         manager.notify(NOTIFICATION_ID, buildNotification(snapshot))
     }
+
+    /** Adds the local Restart + Stop-service actions alongside the Start/Stop toggle. */
+    private fun actionIntent(action: String, requestCode: Int): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            Intent(this, ProxyService::class.java).setAction(action),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
 
     private fun buildNotification(snapshot: ServerSnapshot?): Notification {
         val running = snapshot?.running == true
@@ -237,22 +347,21 @@ class ProxyService : Service() {
 
         val toggleAction = if (running) ACTION_STOP_SERVER else ACTION_START_SERVER
         val toggleLabel = if (running) R.string.notification_action_stop else R.string.notification_action_start
-        val toggleIntent = PendingIntent.getService(
-            this,
-            1,
-            Intent(this, ProxyService::class.java).setAction(toggleAction),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setContentTitle(getString(R.string.notification_title))
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            // Ongoing + no-alert: this notification is the foreground-service contract, it is
+            // not meant to be dismissed or to buzz on every 3 s poll.
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setShowWhen(false)
             .setContentIntent(contentIntent)
-            .addAction(0, getString(toggleLabel), toggleIntent)
+            .addAction(0, getString(toggleLabel), actionIntent(toggleAction, 1))
+            .addAction(0, getString(R.string.notification_action_restart), actionIntent(ACTION_RESTART_SERVER, 2))
+            .addAction(0, getString(R.string.notification_action_quit), actionIntent(ACTION_STOP_SERVICE, 3))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
     }
