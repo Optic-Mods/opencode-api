@@ -250,7 +250,16 @@ android {
             if (hasUploadedSigning) signingConfig = signingConfigs.getByName("opapi")
         }
         release {
-            isMinifyEnabled = false
+            // R8: shrink + obfuscate Kotlin/Java and strip unused resources.
+            // The bulk of each APK is libnode.so (~19 MB per ABI, native) and R8 cannot
+            // shrink that — the savings here are in the code + resource layers. The native
+            // library is compressed separately (see `packaging` below).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             if (hasUploadedSigning) {
                 signingConfig = signingConfigs.getByName("opapi")
             } else {
@@ -283,6 +292,14 @@ android {
 
     packaging {
         resources.excludes += setOf("META-INF/*.kotlin_module")
+
+        // Compress the native libraries inside the APK.
+        // AGP's default (extractNativeLibs=false) stores libnode.so *uncompressed* so it can
+        // be mmap'd straight from the archive — that is why a release APK measured the same
+        // ~19 MB as debug. Compressed, the download drops substantially; the tradeoff is that
+        // Android unpacks the .so at install time instead of mapping it in place, so the
+        // on-device footprint grows slightly and first start is marginally slower.
+        jniLibs.useLegacyPackaging = true
     }
 }
 
