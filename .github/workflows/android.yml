@@ -37,7 +37,7 @@ jobs:
       # lint off entirely (see android/app/build.gradle.kts).
       - name: Lint debug variant
         working-directory: android
-        run: gradle lintDebug -Popapi.lintStrict=true --no-daemon --stacktrace
+        run: gradle lintDebug -Popapi.lintStrict=true --no-daemon
 
       - name: Upload lint report
         if: always()
@@ -63,7 +63,7 @@ jobs:
       # One APK per ABI (~20-25 MB each instead of a ~200 MB universal debug APK).
       - name: Assemble debug APKs
         working-directory: android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon
 
       # Uploaded before verification so the APKs stay retrievable even if the check trips.
       - name: Upload debug APKs

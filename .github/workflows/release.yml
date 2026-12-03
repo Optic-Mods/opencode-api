@@ -41,7 +41,7 @@ jobs:
       - name: Assemble release APKs
         working-directory: android
         run: |
-          gradle assembleRelease --no-daemon --stacktrace \
+          gradle assembleRelease --no-daemon \
             -Popapi.versionName="${{ inputs.version-name }}" \
             -Popapi.versionCode="${{ inputs.version-code }}"
 

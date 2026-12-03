@@ -195,7 +195,10 @@ android {
         versionCode = (findProperty("opapi.versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("opapi.versionName") as String?) ?: "1.0.0"
 
-        ndk { abiFilters += targetAbis }
+        // NOTE: no `ndk { abiFilters }` here. AGP rejects abiFilters combined with
+        // splits.abi ("Conflicting configuration ... cannot be present when splits abi
+        // filters are set"). The `splits` block below is the single place that decides
+        // which ABIs are built, so keep ABI selection there only.
 
         externalNativeBuild {
             cmake {
