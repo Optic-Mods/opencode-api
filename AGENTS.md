@@ -33,6 +33,11 @@
 - Versions live only in `android/gradle/libs.versions.toml`. Details: `android/README.md` (Indonesian, per convention) + `android/CATALOG.md`.
 - Signing: one uploaded keystore signs BOTH debug and release (`signingConfigs.opapi`), so debug APKs upgrade release installs. The `.jks` + `signing.properties` are gitignored because the repo is PUBLIC — never commit signing material. CI rebuilds them from `KEYSTORE_*` repo secrets and checks with `apksigner`.
 
+## Publishing
+- Public repo: https://github.com/Optic-Mods/opencode-api (`origin`). The original upstream `zuher5/opencode-to-api` is kept as the `upstream` remote — do not push there.
+- CI (`android` workflow) is green and publishes `opapi-router-apk` (debug + release, signed). Download with `gh run download -R Optic-Mods/opencode-api`.
+- Two CI-only pitfalls already fixed, do not regress: `node --test` needs a shell-expanded glob (`tests/*.test.js`, not `tests/**/*.test.js`); and build-tools ships `apksigner` + `apksigner.bat`, so match the exact name when verifying.
+
 ## Conventions & pitfalls
 - README (and its docs) are written in Indonesian — keep that language when editing docs.
 - Tests start servers on ephemeral ports; never hardcode 18080 in new tests.
