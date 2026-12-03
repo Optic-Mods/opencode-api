@@ -3,6 +3,11 @@
 # instead of hardcoding versions.
 
 [versions]
+# App version — the ONLY place to bump it. The release workflow reads these values
+# straight from this file (no workflow inputs), and app/build.gradle.kts applies them.
+appVersionName = "1.0.0"
+appVersionCode = "1"
+
 # Build tooling
 agp = "8.7.3"
 kotlin = "2.0.21"

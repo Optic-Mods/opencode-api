@@ -31,13 +31,14 @@
 - Node cannot restart in-process: `POST /stop` on the loopback control API closes the HTTP server but keeps the runtime alive. Never import `src/index.js` from the app — its `main()` ends in `process.exit`.
 - Java cannot set the process environment, so config reaches Node as `--KEY=value` argv flags. Bind `127.0.0.1` explicitly: `HOST=localhost` can resolve to `::1` only and makes the server unreachable from IPv4 clients.
 - Versions live only in `android/gradle/libs.versions.toml`. Details: `android/README.md` (Indonesian, per convention) + `android/CATALOG.md`.
+- App version = `appVersionName`/`appVersionCode` in that same catalog. Bump them THERE; `release.yml` has no inputs and reads the catalog, so never reintroduce `-P` version flags or workflow inputs.
 - CI layout: `android.yml` (push/PR) runs TWO parallel jobs, no `needs` — `checks` (npm test + `lintDebug -Popapi.lintStrict=true`) and `apk` (debug, no lint). `release.yml` is MANUAL only (`workflow_dispatch`) and release-only, no lint. Shared setup is the composite action `.github/actions/android-env`.
 - ABI splits are ON for EVERY build type: each APK carries its own ~19 MB `libnode.so`, so a universal APK would be ~200 MB. Output is `app-<abi>-<variant>.apk`; `-Popapi.abis=arm64-v8a` builds just one.
 - Signing: one uploaded keystore signs BOTH debug and release (`signingConfigs.opapi`), so debug APKs upgrade release installs. The `.jks` + `signing.properties` are gitignored because the repo is PUBLIC — never commit signing material. CI rebuilds them from `KEYSTORE_*` repo secrets and checks with `apksigner`.
 
 ## Publishing
 - Public repo: https://github.com/Optic-Mods/opencode-api (`origin`). The original upstream `zuher5/opencode-to-api` is kept as the `upstream` remote — do not push there.
-- CI artifacts only: `android` (push/PR) uploads `opapi-router-debug`; the manual `release` workflow uploads `opapi-router-release-<version>`. Neither creates a GitHub Release or tag — that is deliberate, keep it that way. Download with `gh run download -R Optic-Mods/opencode-api`.
+- CI artifacts only: `android` (push/PR) uploads `opapi-router-debug-<abi>`; the manual `release` workflow uploads `opapi-router-release-<version>-<abi>`. One artifact PER ABI (each download = one APK), never a single combined zip. Neither creates a GitHub Release or tag — that is deliberate, keep it that way. Download with `gh run download -R Optic-Mods/opencode-api -n <artifact>`. Artifact names must track `nodejsMobileAbis` in the catalog.
 - Two CI-only pitfalls already fixed, do not regress: `node --test` needs a shell-expanded glob (`tests/*.test.js`, not `tests/**/*.test.js`); and build-tools ships `apksigner` + `apksigner.bat`, so match the exact name when verifying.
 
 ## Conventions & pitfalls

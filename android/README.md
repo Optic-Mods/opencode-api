@@ -56,15 +56,32 @@ Dua workflow, dipisah dengan sengaja:
 2. `apk` → `gradle assembleDebug` saja, tanpa lint. Artefak: `opapi-router-debug`.
 
 **`.github/workflows/release.yml`** — **manual saja** (`workflow_dispatch`, tidak pernah
-jalan saat push). Input: `version-name` dan `version-code`. Tanpa langkah lint;
-`checkReleaseBuilds` juga dimatikan di Gradle. Workflow ini **hanya menghasilkan artefak** —
-tidak membuat GitHub Release, tidak membuat tag, dan tidak butuh izin `contents: write`.
+jalan saat push) dan **tanpa input**: nomor versi dibaca langsung dari
+`android/gradle/libs.versions.toml`. Tanpa langkah lint; `checkReleaseBuilds` juga dimatikan
+di Gradle. Workflow ini **hanya menghasilkan artefak** — tidak membuat GitHub Release, tidak
+membuat tag, dan tidak butuh izin `contents: write`.
 Artefak: `opapi-router-release-<versi>`.
 
 ```bash
-gh workflow run release -f version-name=1.2.0 -f version-code=7
-gh run download -R Optic-Mods/opencode-api -n opapi-router-release-1.2.0
+gh workflow run release
+gh run download -R Optic-Mods/opencode-api -n opapi-router-release-1.0.0-arm64-v8a
 ```
+
+Setiap ABI diunggah sebagai **artefak terpisah** (`...-armeabi-v7a`, `...-arm64-v8a`,
+`...-x86_64`), jadi sekali unduh hanya berisi satu APK — bukan satu zip besar berisi semua
+ABI. Artefak GitHub memang selalu berupa zip; itu batasan platform, bukan pilihan.
+
+### Versi aplikasi
+
+Satu-satunya tempat menaikkan versi adalah `android/gradle/libs.versions.toml`:
+
+```toml
+appVersionName = "1.0.0"
+appVersionCode = "1"   # naikkan setiap rilis, tidak boleh sama/turun
+```
+
+`app/build.gradle.kts` membacanya lewat `libs.versions.*`, jadi build lokal dan CI selalu
+memakai versi yang sama tanpa flag tambahan.
 
 ## Split APK per ABI
 

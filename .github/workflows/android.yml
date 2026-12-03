@@ -65,13 +65,29 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon
 
+      # One artifact PER ABI so each download is a single small zip with one APK.
       # Uploaded before verification so the APKs stay retrievable even if the check trips.
-      - name: Upload debug APKs
+      # The ABI list mirrors nodejsMobileAbis in android/gradle/libs.versions.toml.
+      - name: Upload armeabi-v7a APK
         uses: actions/upload-artifact@v4
         with:
-          name: opapi-router-debug
+          name: opapi-router-debug-armeabi-v7a
           if-no-files-found: error
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opapi-router-debug-arm64-v8a
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opapi-router-debug-x86_64
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/debug/app-x86_64-debug.apk
 
       # Proves signing happened and that every split shares one certificate, so an APK
       # upgrades an existing install instead of being rejected by Android.

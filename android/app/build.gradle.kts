@@ -190,10 +190,10 @@ android {
         applicationId = "dev.opapi.router"
         minSdk = libs.versions.minSdk.get().toInt()          // 26 — TYPE_APPLICATION_OVERLAY
         targetSdk = libs.versions.targetSdk.get().toInt()
-        // Overridable so the manual release workflow can stamp a version without editing code:
-        //   gradle assembleRelease -Popapi.versionCode=7 -Popapi.versionName=1.2.0
-        versionCode = (findProperty("opapi.versionCode") as String?)?.toInt() ?: 1
-        versionName = (findProperty("opapi.versionName") as String?) ?: "1.0.0"
+        // Version lives in gradle/libs.versions.toml (appVersionName / appVersionCode) —
+        // bump it there; no workflow input or -P flag is needed.
+        versionCode = libs.versions.appVersionCode.get().toInt()
+        versionName = libs.versions.appVersionName.get()
 
         // NOTE: no `ndk { abiFilters }` here. AGP rejects abiFilters combined with
         // splits.abi ("Conflicting configuration ... cannot be present when splits abi

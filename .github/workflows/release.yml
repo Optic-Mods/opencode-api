@@ -2,23 +2,15 @@ name: release
 
 # MANUAL ONLY. Deliberately has no push/PR trigger: nothing here runs unless someone
 # starts it from the Actions tab (or `gh workflow run release`).
+# No inputs: the app version lives in android/gradle/libs.versions.toml — bump it there.
 on:
   workflow_dispatch:
-    inputs:
-      version-name:
-        description: 'Version name shown on device (e.g. 1.2.0)'
-        required: true
-        default: '1.0.0'
-      version-code:
-        description: 'Version code, integer, must increase for every release'
-        required: true
-        default: '1'
 
 # No `permissions: contents: write` — this workflow only builds artifacts. It never
 # creates a GitHub Release or tags anything.
 
 concurrency:
-  group: release-${{ inputs.version-name }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -35,15 +27,27 @@ jobs:
           keystore-key-password: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
           keystore-key-alias: ${{ secrets.KEYSTORE_KEY_ALIAS }}
 
+      - name: Read app version from the version catalog
+        id: version
+        run: |
+          set -euo pipefail
+          catalog=android/gradle/libs.versions.toml
+          name="$(sed -n -E 's/^appVersionName *= *"([^"]+)".*/\1/p' "$catalog" | head -1)"
+          code="$(sed -n -E 's/^appVersionCode *= *"([^"]+)".*/\1/p' "$catalog" | head -1)"
+          if [ -z "$name" ] || [ -z "$code" ]; then
+            echo "::error::appVersionName/appVersionCode missing from $catalog"
+            exit 1
+          fi
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "Building version $name ($code) from $catalog"
+
       # No lint step and checkReleaseBuilds=false: this workflow only builds and verifies
       # release artifacts; code quality is enforced by the debug workflow instead.
       # Split APKs: one per ABI, each with its own libnode.so.
       - name: Assemble release APKs
         working-directory: android
-        run: |
-          gradle assembleRelease --no-daemon \
-            -Popapi.versionName="${{ inputs.version-name }}" \
-            -Popapi.versionCode="${{ inputs.version-code }}"
+        run: gradle assembleRelease --no-daemon
 
       - name: Verify APK signatures
         run: |
@@ -74,7 +78,7 @@ jobs:
           fi
           echo "OK: all ${#apks[@]} APKs signed by the same certificate (SHA-256 $(sort -u /tmp/digests.txt | head -1))"
 
-      # Also confirms the version override actually reached the manifest.
+      # Also confirms the catalog version actually reached the manifest.
       - name: Show APK summary
         run: |
           set -euo pipefail
@@ -85,9 +89,27 @@ jobs:
             "$AAPT2" dump badging "$apk" | grep -E "^package:|^application-label:|^native-code:" || true
           done
 
-      - name: Upload release APKs
+      # One artifact PER ABI, so downloading gives you a single small zip holding exactly
+      # one APK — not one big zip with every ABI inside. (GitHub artifacts are always
+      # archives; that part is a platform constraint, not a choice.)
+      # The ABI list mirrors nodejsMobileAbis in android/gradle/libs.versions.toml.
+      - name: Upload armeabi-v7a APK
         uses: actions/upload-artifact@v4
         with:
-          name: opapi-router-release-${{ inputs.version-name }}
+          name: opapi-router-release-${{ steps.version.outputs.name }}-armeabi-v7a
           if-no-files-found: error
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/app/build/outputs/apk/release/app-armeabi-v7a-release.apk
+
+      - name: Upload arm64-v8a APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opapi-router-release-${{ steps.version.outputs.name }}-arm64-v8a
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/release/app-arm64-v8a-release.apk
+
+      - name: Upload x86_64 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: opapi-router-release-${{ steps.version.outputs.name }}-x86_64
+          if-no-files-found: error
+          path: android/app/build/outputs/apk/release/app-x86_64-release.apk
