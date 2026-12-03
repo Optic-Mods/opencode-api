@@ -12,19 +12,28 @@ const quota429 =
 const ipFlag403 =
   '{"type":"error","error":{"type":"FreeTierError","message":"OpenCode\'s free models aren\'t available from your current network because we\'ve detected abusive traffic from this IP address."}}';
 
-test("Upstream triage - cooldown fails fast without hitting upstream", async (t) => {
-  let upstreamHits = 0;
+test("Upstream triage - quota fails over, egress flags fail fast", async (t) => {
+  /** Model each upstream hit was for, in call order. */
+  const hitModels = [];
   let mode = "quota";
 
   const mockUpstream = http.createServer((req, res) => {
-    upstreamHits++;
-    if (mode === "quota") {
-      res.writeHead(429, { "content-type": "application/json", "retry-after": "120" });
-      res.end(quota429);
-      return;
-    }
-    res.writeHead(403, { "content-type": "application/json" });
-    res.end(ipFlag403);
+    let raw = "";
+    req.on("data", (chunk) => (raw += chunk));
+    req.on("end", () => {
+      try {
+        hitModels.push(JSON.parse(raw).model);
+      } catch {
+        hitModels.push(null);
+      }
+      if (mode === "quota") {
+        res.writeHead(429, { "content-type": "application/json", "retry-after": "120" });
+        res.end(quota429);
+        return;
+      }
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(ipFlag403);
+    });
   });
 
   await new Promise((resolve) => mockUpstream.listen(18996, "127.0.0.1", resolve));
@@ -36,8 +45,8 @@ test("Upstream triage - cooldown fails fast without hitting upstream", async (t)
   const baseUrl = `http://${host}:${port}`;
   const apiKey = getLocalApiKey();
 
-  // Quota/egress cooldowns are only recorded from direct egress, so pin the
-  // relay off: a persisted relay-state.json must not change the expectation.
+  // Quota/egress cooldowns are only recorded from direct egress, so pin the relay off:
+  // a persisted relay-state.json must not change the expectation.
   const relayWasEnabled = getRelayStats().enabled;
   setRelayEnabled(false);
   upstreamHealth.reset();
@@ -57,36 +66,57 @@ test("Upstream triage - cooldown fails fast without hitting upstream", async (t)
       body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }] }),
     });
 
-  // 1. First quota 429 reaches the upstream and records a cooldown.
+  // 1. A quota 429 is a PER-MODEL refusal, so the request is replayed on other models
+  //    instead of being handed to the client.
+  const firstStart = hitModels.length;
   const first = await post("beam-free");
-  assert.equal(first.status, 429);
-  assert.equal(upstreamHits, 1);
-  assert.ok(Number(first.headers.get("retry-after")) > 0);
+  assert.equal(first.status, 429, "every model refused, so the client still gets a 429");
+  assert.equal(hitModels[firstStart], "beam-free", "the requested model is tried first");
+  assert.equal(
+    hitModels.length - firstStart,
+    config.failoverAttempts,
+    "it should have walked the whole failover budget",
+  );
+  assert.ok(Number(first.headers.get("retry-after")) > 0, "an exhausted pool needs a wait hint");
   assert.equal(upstreamHealth.cooldown("opencode", "beam-free")?.kind, "quota");
 
-  // 2. Second identical request fails fast: no new upstream hit.
+  // 2. The burned model is now cooling, so it is skipped — the upstream is never asked for it
+  //    again, but other models still get tried (a cooldown is not a request failure).
+  const secondStart = hitModels.length;
   const second = await post("beam-free");
   assert.equal(second.status, 429);
-  assert.equal(upstreamHits, 1, "cooldown must not replay the refusal upstream");
-  const secondBody = await second.json();
-  assert.equal(secondBody.error?.code, "quota_exhausted");
-  assert.match(secondBody.error?.message, /quota/i);
+  assert.ok(hitModels.length > secondStart, "failover must still try the remaining models");
+  assert.ok(
+    !hitModels.slice(secondStart).includes("beam-free"),
+    "a model in quota cooldown must not be replayed upstream",
+  );
 
-  // 3. A different model is unaffected.
+  // 3. A model that is not cooling is still tried first. Reset first: the batches above
+  //    burned several models, and this step is about ordering when nothing is cooling.
+  upstreamHealth.reset();
+  const otherStart = hitModels.length;
   const other = await post("big-pickle");
   assert.equal(other.status, 429);
-  assert.equal(upstreamHits, 2, "other model must reach the upstream");
+  assert.equal(hitModels[otherStart], "big-pickle", "an unaffected model must reach the upstream first");
 
-  // 4. IP-flag 403 cools the whole upstream and fails fast with 503.
+  // 4. An IP flag is not a per-model problem: every model on this egress shares it, so it must
+  //    fail fast instead of burning the whole attempt budget.
   mode = "ip-flagged";
   upstreamHealth.reset();
+
+  const flagStart = hitModels.length;
   const flagged = await post("big-pickle");
   assert.equal(flagged.status, 403);
-  assert.equal(upstreamHits, 3);
+  assert.equal(
+    hitModels.length - flagStart,
+    1,
+    "an egress IP flag must not be replayed across models",
+  );
 
+  const afterFlagStart = hitModels.length;
   const afterFlag = await post("beam-free");
   assert.equal(afterFlag.status, 503);
-  assert.equal(upstreamHits, 3, "egress cooldown must cover every model");
+  assert.equal(hitModels.length, afterFlagStart, "egress cooldown must cover every model");
   const flagBody = await afterFlag.json();
   assert.equal(flagBody.error?.code, "egress_ip_flagged");
   assert.match(flagBody.error?.message, /relay/i);

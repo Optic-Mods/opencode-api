@@ -28,4 +28,7 @@ export const config = {
   opencodeUaFallback: "opencode/dev/0.0.0-dev-202610272228/opencode",
   timeoutMs: Number(process.env.TIMEOUT_MS) || 300_000,
   relayMaxTokens: 131_072,
+  // How many free models one request may try before giving up. The upstream meters its free
+  // budget per model, so a burned model must not fail the call (see src/proxy/model-failover.js).
+  failoverAttempts: Number(process.env.FAILOVER_ATTEMPTS) || 3,
 };

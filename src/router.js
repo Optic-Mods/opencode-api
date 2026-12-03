@@ -10,6 +10,7 @@ import { effectiveMaxTokens } from "./catalog/token-budget.js";
 import { transformOpencodeBody, opencodeHeaders, restoreToolAliases, burnSessionId } from "./adapters/opencode-zen.js";
 import { kiloHeaders } from "./adapters/kilo.js";
 import { checkRateLimit } from "./proxy/rate-limit.js";
+import { planModelAttempts, shouldFailover, soonestQuotaRetrySeconds } from "./proxy/model-failover.js";
 import {
   upstreamHealth,
   recordUpstreamFailure,
@@ -31,6 +32,22 @@ import { pipeUpstreamStream, aggregateStreamToResponse } from "./proxy/stream.js
 
 const ALLOWED_METHODS = new Set(["GET", "POST", "OPTIONS", "HEAD"]);
 const PATH_TRAVERSAL_PATTERN = /\.\./;
+
+/**
+ * Thrown inside the forwarding block when the upstream refuses the MODEL we used.
+ *
+ * The free budget is metered per model, so this is not a failure of the request — the outer
+ * attempt loop catches it and replays the same payload on the next model. Anything that is
+ * not worth retrying (IP flags, deterministic 4xx) is turned straight into a response.
+ */
+class UpstreamFailover {
+  constructor({ status, scope, errText, triage }) {
+    this.status = status;
+    this.scope = scope;
+    this.errText = errText;
+    this.triage = triage;
+  }
+}
 
 let cachedHtml = null;
 let cachedHtmlPath = null;
@@ -455,7 +472,10 @@ export async function handleRequest(req, res) {
     // instead of replaying a refusal the upstream already told us about.
     upstreamHealth.prune();
     const activeCooldown = upstreamHealth.cooldown(upstream, requestedModel);
-    if (activeCooldown) {
+    // A per-model quota cooldown is no longer fatal: planModelAttempts() skips that model and
+    // the loop below tries the next one. Only an egress-wide IP flag — which every model on
+    // this connection shares — is worth failing fast on.
+    if (activeCooldown && activeCooldown.kind === "ip-flagged") {
       const retrySec = Math.max(1, Math.ceil((activeCooldown.until - Date.now()) / 1000));
       const reason = describeCooldown(activeCooldown);
       log("warn", "Upstream cooldown active, failing fast", {
@@ -476,8 +496,28 @@ export async function handleRequest(req, res) {
 
     const clientWantsStream = parsedBody.stream === true;
 
-    try {
-      if (isKilo) {
+    // ---------------------------------------------------------------------------------
+    // Model quota failover. The upstream meters its free budget PER MODEL, so a burned model
+    // must not fail the request: walk the plan and replay on answers another model could fix.
+    // `parsedBody` is re-cloned per attempt because transformOpencodeBody mutates it (session
+    // ids, tool aliases, responses routing) and that state must not leak across models.
+    // ---------------------------------------------------------------------------------
+    const initialBody = structuredClone(parsedBody);
+    const attempts = planModelAttempts({
+      requestedModel,
+      upstream,
+      max: config.failoverAttempts,
+    });
+
+    for (let attemptIndex = 0; attemptIndex < attempts.length; attemptIndex++) {
+      const attemptModel = attempts[attemptIndex];
+      const isLastAttempt = attemptIndex === attempts.length - 1;
+
+      parsedBody = structuredClone(initialBody);
+      parsedBody.model = attemptModel;
+
+      try {
+        if (isKilo) {
         // KiloCode Gateway
         const targetUrl = config.kiloChatUrl;
         const upstreamResponse = await relayFetch(targetUrl, {
@@ -492,7 +532,7 @@ export async function handleRequest(req, res) {
           const via = responseVia.get(upstreamResponse) ?? "direct";
           const triage = recordUpstreamFailure({
             upstream,
-            model: requestedModel,
+            model: attemptModel,
             status: upstreamResponse.status,
             body: errText,
             retryAfter: upstreamResponse.headers.get("retry-after"),
@@ -507,10 +547,15 @@ export async function handleRequest(req, res) {
             });
             res.setHeader("Retry-After", String(Math.ceil(triage.cooldownMs / 1000)));
           }
-          return sendJsonError(res, upstreamResponse.status, `Kilo upstream error: ${errText}`, "api_error");
+          throw new UpstreamFailover({
+            status: upstreamResponse.status,
+            scope: "Kilo upstream error",
+            errText,
+            triage,
+          });
         }
 
-        upstreamHealth.recordSuccess(upstream, requestedModel);
+        upstreamHealth.recordSuccess(upstream, attemptModel);
 
         if (clientWantsStream && upstreamResponse.body) {
           return pipeUpstreamStream(upstreamResponse.body, res, req, upstreamResponse.status);
@@ -519,7 +564,7 @@ export async function handleRequest(req, res) {
         // Non-streaming response handling
         const contentType = upstreamResponse.headers.get("content-type") || "";
         if (contentType.includes("text/event-stream") && upstreamResponse.body) {
-          const aggregated = await aggregateStreamToResponse(upstreamResponse.body, requestedModel);
+          const aggregated = await aggregateStreamToResponse(upstreamResponse.body, attemptModel);
           const bodyJson = JSON.stringify(aggregated);
           res.writeHead(200, {
             "content-type": "application/json",
@@ -588,7 +633,7 @@ export async function handleRequest(req, res) {
           const via = responseVia.get(upstreamResponse) ?? "direct";
           const triage = recordUpstreamFailure({
             upstream,
-            model: requestedModel,
+            model: attemptModel,
             status: upstreamResponse.status,
             body: errText,
             retryAfter: upstreamResponse.headers.get("retry-after"),
@@ -606,10 +651,15 @@ export async function handleRequest(req, res) {
             });
             res.setHeader("Retry-After", String(Math.ceil(triage.cooldownMs / 1000)));
           }
-          return sendJsonError(res, upstreamResponse.status, `OpenCode upstream error: ${errText}`, "api_error");
+          throw new UpstreamFailover({
+            status: upstreamResponse.status,
+            scope: "OpenCode upstream error",
+            errText,
+            triage,
+          });
         }
 
-        upstreamHealth.recordSuccess(upstream, requestedModel);
+        upstreamHealth.recordSuccess(upstream, attemptModel);
 
         if (clientWantsStream && upstreamResponse.body) {
           return pipeUpstreamStream(upstreamResponse.body, res, req, upstreamResponse.status, aliases);
@@ -617,7 +667,7 @@ export async function handleRequest(req, res) {
 
         // Upstream OpenCode always streams; aggregate to standard JSON if client asked for non-stream
         if (upstreamResponse.body) {
-          const aggregated = await aggregateStreamToResponse(upstreamResponse.body, requestedModel, aliases);
+          const aggregated = await aggregateStreamToResponse(upstreamResponse.body, attemptModel, aliases);
           const bodyJson = JSON.stringify(aggregated);
           res.writeHead(200, {
             "content-type": "application/json",
@@ -637,9 +687,33 @@ export async function handleRequest(req, res) {
         });
         return res.end(data);
       }
-    } catch (err) {
-      log("error", "Proxy execution error", { error: err.message, stack: err.stack });
-      return sendJsonError(res, 502, `Proxy error: ${err.message}`, "api_error");
+      } catch (err) {
+        if (!(err instanceof UpstreamFailover)) {
+          log("error", "Proxy execution error", { error: err.message, stack: err.stack });
+          return sendJsonError(res, 502, `Proxy error: ${err.message}`, "api_error");
+        }
+
+        const kind = err.triage?.kind ?? "other";
+        const retriable = shouldFailover({ kind, status: err.status });
+        log("warn", "Upstream refused this model", {
+          upstream,
+          model: attemptModel,
+          status: err.status,
+          kind,
+          retriable,
+          attempt: attemptIndex + 1,
+          attempts: attempts.length,
+        });
+
+        // Non-retriable (egress IP flag, deterministic 4xx) or nothing left to try:
+        // surface the upstream's own answer, with an honest wait hint when it is quota.
+        if (!retriable || isLastAttempt) {
+          const retrySec = soonestQuotaRetrySeconds({ upstream });
+          if (retrySec > 0) res.setHeader("Retry-After", String(retrySec));
+          return sendJsonError(res, err.status, `${err.scope}: ${err.errText}`, "api_error");
+        }
+        // Retriable and attempts remain: fall through to the next model.
+      }
     }
   }
 
