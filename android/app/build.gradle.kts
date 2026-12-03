@@ -273,7 +273,7 @@ android {
         abi {
             isEnable = true
             reset()
-            include(targetAbis.toTypedArray())
+            include(*targetAbis.toTypedArray())
             isUniversalApk = false
         }
     }
