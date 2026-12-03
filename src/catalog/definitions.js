@@ -225,3 +225,20 @@ export const OPENCODE_MODEL_IDS = new Set(OPENCODE_MODELS.map((m) => m.id));
 // no curated model is pinned to the Responses endpoint. The set stays exported
 // (empty) so routing code and tests keep a stable contract.
 export const OPENCODE_RESPONSES_MODELS = new Set([]);
+
+/**
+ * Model ids that mean "pick whichever free model still has quota".
+ *
+ * They are NOT catalog entries — `src/proxy/model-failover.js` resolves them to a concrete
+ * upstream model per request, so a client never has to track the (frequently renamed) set of
+ * upstream free models, and never gets stuck on one whose per-model free budget is burned.
+ */
+export const AUTO_MODEL_IDS = new Set([
+  "auto",
+  "auto-free",
+  "free",
+  "default",
+  "opencode/auto",
+  "opencode/free",
+  "opencode-auto",
+]);

@@ -50,6 +50,35 @@ function getClientIP(req) {
   return addr.startsWith("::ffff:") ? addr.slice(7) : addr;
 }
 
+/**
+ * Stable per-caller identity for rate limiting.
+ *
+ * The socket address is the WRONG key behind a reverse proxy: on Vercel, nginx or Cloudflare
+ * every request arrives from the same hop, so keying on it gave all callers one shared
+ * budget and the 201st request of ANY caller answered 429 to everybody. The edge headers
+ * carry the real client, so prefer them and fall back to the socket.
+ *
+ * A caller can spoof these headers, but that only earns them their own separate bucket —
+ * they cannot consume anyone else's.
+ */
+export function clientIdentity(req) {
+  const header = (name) => {
+    const raw = req.headers?.[name];
+    if (Array.isArray(raw)) return raw[0]?.trim() ?? "";
+    return typeof raw === "string" ? raw.trim() : "";
+  };
+
+  const forwarded = header("x-forwarded-for");
+  if (forwarded) {
+    const first = forwarded.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const edge = header("x-real-ip") || header("cf-connecting-ip") || header("x-vercel-forwarded-for");
+  if (edge) return edge;
+
+  return getClientIP(req);
+}
+
 async function readBody(req, maxBytes = 10 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
@@ -409,14 +438,14 @@ export async function handleRequest(req, res) {
       }
     }
 
-    const clientIP = getClientIP(req);
+    const callerId = clientIdentity(req);
     const isKilo = getProviderFor(requestedModel) === "kilo";
     const upstream = isKilo ? "kilo" : "opencode";
 
-    // Rate Limit Check
-    const rateCheck = checkRateLimit(clientIP, upstream);
+    // Rate Limit Check (per caller, NOT per socket: see clientIdentity).
+    const rateCheck = checkRateLimit(callerId, upstream);
     if (!rateCheck.allowed) {
-      log("warn", "Rate limit exceeded", { ip: clientIP, upstream });
+      log("warn", "Rate limit exceeded", { caller: callerId, upstream });
       const resetSec = Math.max(1, Math.ceil((rateCheck.resetAt - Date.now()) / 1000));
       res.setHeader("Retry-After", String(resetSec));
       return sendJsonError(res, 429, `${upstream} rate limit exceeded. Try again in ${resetSec}s`, "rate_limit_error", "rate_limit_exceeded");
