@@ -40,16 +40,24 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      # Puts sdkmanager on PATH and exports ANDROID_HOME/ANDROID_SDK_ROOT for Gradle.
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
+      # The runner already ships the SDK + cmdline-tools, but sdkmanager is not on PATH
+      # (and android-actions/setup-android fails here trying to install the retired
+      # 'tools' package), so locate it explicitly.
       # NDK is required for the CMake/JNI bridge to the embedded libnode.so;
       # the version must match android/app/build.gradle.kts (ndkVersion).
       - name: Install Android SDK components
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | sort -r | head -1)"
+          if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager || true)"; fi
+          if [ -z "$SDKMANAGER" ]; then echo "::error::sdkmanager not found"; exit 1; fi
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+          } >> "$GITHUB_ENV"
 
       # The keystore is never committed (public repo). Reconstruct it from repo secrets so
       # both APKs are signed with the release key; without secrets the build still succeeds
