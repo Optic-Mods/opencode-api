@@ -121,7 +121,10 @@ jobs:
             echo "== $apk"
             report="$("$APKSIGNER" verify --print-certs "$apk")"
             printf '%s\n' "$report"
-            digest="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+            # apksigner's wording varies by build-tools version:
+            #   older: "Signer #1 certificate SHA-256 digest: <hex>"
+            #   37.x:  "V2 Signer: certificate SHA-256 digest: <hex>"
+            digest="$(printf '%s\n' "$report" | sed -n -E 's/^.*certificate SHA-256 digest: //p' | head -1)"
             if [ -z "$digest" ]; then echo "::error::$apk is not signed"; exit 1; fi
             printf '%s\n' "$digest" >> /tmp/digests.txt
           done
