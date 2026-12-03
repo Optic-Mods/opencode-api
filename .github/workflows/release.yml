@@ -13,13 +13,9 @@ on:
         description: 'Version code, integer, must increase for every release'
         required: true
         default: '1'
-      publish:
-        description: 'Create a GitHub Release with the APKs attached'
-        type: boolean
-        default: true
 
-permissions:
-  contents: write # required to create the GitHub Release
+# No `permissions: contents: write` — this workflow only builds artifacts. It never
+# creates a GitHub Release or tags anything.
 
 concurrency:
   group: release-${{ inputs.version-name }}
@@ -39,8 +35,8 @@ jobs:
           keystore-key-password: ${{ secrets.KEYSTORE_KEY_PASSWORD }}
           keystore-key-alias: ${{ secrets.KEYSTORE_KEY_ALIAS }}
 
-      # No lint step and checkReleaseBuilds=false: release artifacts are built, verified
-      # and shipped; code quality is enforced by the debug workflow instead.
+      # No lint step and checkReleaseBuilds=false: this workflow only builds and verifies
+      # release artifacts; code quality is enforced by the debug workflow instead.
       # Split APKs: one per ABI, each with its own libnode.so.
       - name: Assemble release APKs
         working-directory: android
@@ -95,28 +91,3 @@ jobs:
           name: opapi-router-release-${{ inputs.version-name }}
           if-no-files-found: error
           path: android/app/build/outputs/apk/release/*.apk
-
-      - name: Create GitHub Release
-        if: inputs.publish
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          tag="v${{ inputs.version-name }}"
-          notes="$(printf 'Split APKs, one per ABI — install the one matching your device (arm64-v8a covers almost every phone).\n\n| ABI | File |\n|---|---|\n')"
-          for apk in android/app/build/outputs/apk/release/*.apk; do
-            abi="$(basename "$apk" | sed -E 's/^app-(.*)-release\.apk$/\1/')"
-            notes="${notes}| ${abi} | $(basename "$apk") |"$'\n'
-          done
-
-          if gh release view "$tag" > /dev/null 2>&1; then
-            echo "Release $tag already exists — uploading assets with --clobber."
-            gh release upload "$tag" android/app/build/outputs/apk/release/*.apk --clobber
-          else
-            gh release create "$tag" \
-              android/app/build/outputs/apk/release/*.apk \
-              --target "$GITHUB_SHA" \
-              --title "opapi Router ${inputs.version-name}" \
-              --notes "$notes"
-          fi
-          echo "Release: $(gh release view "$tag" --json url --jq .url)"

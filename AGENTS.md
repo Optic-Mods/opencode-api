@@ -37,7 +37,7 @@
 
 ## Publishing
 - Public repo: https://github.com/Optic-Mods/opencode-api (`origin`). The original upstream `zuher5/opencode-to-api` is kept as the `upstream` remote — do not push there.
-- CI (`android` workflow) is green and publishes `opapi-router-apk` (debug + release, signed). Download with `gh run download -R Optic-Mods/opencode-api`.
+- CI artifacts only: `android` (push/PR) uploads `opapi-router-debug`; the manual `release` workflow uploads `opapi-router-release-<version>`. Neither creates a GitHub Release or tag — that is deliberate, keep it that way. Download with `gh run download -R Optic-Mods/opencode-api`.
 - Two CI-only pitfalls already fixed, do not regress: `node --test` needs a shell-expanded glob (`tests/*.test.js`, not `tests/**/*.test.js`); and build-tools ships `apksigner` + `apksigner.bat`, so match the exact name when verifying.
 
 ## Conventions & pitfalls

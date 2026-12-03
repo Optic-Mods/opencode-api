@@ -56,12 +56,14 @@ Dua workflow, dipisah dengan sengaja:
 2. `apk` → `gradle assembleDebug` saja, tanpa lint. Artefak: `opapi-router-debug`.
 
 **`.github/workflows/release.yml`** — **manual saja** (`workflow_dispatch`, tidak pernah
-jalan saat push). Input: `version-name`, `version-code`, dan `publish` (buat GitHub Release
-atau tidak). Tanpa langkah lint; `checkReleaseBuilds` juga dimatikan di Gradle. Artefak:
-`opapi-router-release-<versi>`, dan APK-nya dilampirkan ke Release kalau `publish` dicentang.
+jalan saat push). Input: `version-name` dan `version-code`. Tanpa langkah lint;
+`checkReleaseBuilds` juga dimatikan di Gradle. Workflow ini **hanya menghasilkan artefak** —
+tidak membuat GitHub Release, tidak membuat tag, dan tidak butuh izin `contents: write`.
+Artefak: `opapi-router-release-<versi>`.
 
 ```bash
-gh workflow run release -f version-name=1.2.0 -f version-code=7 -f publish=true
+gh workflow run release -f version-name=1.2.0 -f version-code=7
+gh run download -R Optic-Mods/opencode-api -n opapi-router-release-1.2.0
 ```
 
 ## Split APK per ABI
