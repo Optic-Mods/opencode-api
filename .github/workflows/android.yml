@@ -94,17 +94,7 @@ jobs:
         working-directory: android
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      # Proves the signing actually happened, and that debug and release share one cert
-      # (so a debug APK upgrades a release install instead of being rejected).
-      - name: Verify APK signatures
-        run: |
-          set -euo pipefail
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -r | head -1)
-          for apk in android/app/build/outputs/apk/debug/*.apk android/app/build/outputs/apk/release/*.apk; do
-            echo "== $apk"
-            "$APKSIGNER" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256 digest)'
-          done
-
+      # Uploaded first so the APKs stay retrievable even if the signature check trips.
       - name: Upload APKs
         uses: actions/upload-artifact@v4
         with:
@@ -113,3 +103,32 @@ jobs:
           path: |
             android/app/build/outputs/apk/debug/*.apk
             android/app/build/outputs/apk/release/*.apk
+
+      # Proves the signing actually happened and that both APKs share one cert, so a
+      # debug APK upgrades a release install instead of being rejected by Android.
+      # NOTE: build-tools ships both `apksigner` (shell) and `apksigner.bat` (Windows);
+      # matching only the exact name avoids executing the .bat on Linux.
+      - name: Verify APK signatures
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -maxdepth 2 -type f -name apksigner | sort -V | tail -1)"
+          if [ -z "$APKSIGNER" ]; then echo "::error::apksigner not found"; exit 1; fi
+          echo "Using $APKSIGNER"
+
+          : > /tmp/digests.txt
+          for apk in android/app/build/outputs/apk/debug/*.apk android/app/build/outputs/apk/release/*.apk; do
+            echo "== $apk"
+            report="$("$APKSIGNER" verify --print-certs "$apk")"
+            printf '%s\n' "$report"
+            digest="$(printf '%s\n' "$report" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | head -1)"
+            if [ -z "$digest" ]; then echo "::error::$apk is not signed"; exit 1; fi
+            printf '%s\n' "$digest" >> /tmp/digests.txt
+          done
+
+          unique="$(sort -u /tmp/digests.txt | wc -l)"
+          if [ "$unique" -ne 1 ]; then
+            echo "::error::debug and release are signed with different certificates"
+            exit 1
+          fi
+          echo "OK: both APKs signed by the same certificate (SHA-256 $(sort -u /tmp/digests.txt | head -1))"
