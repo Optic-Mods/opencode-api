@@ -118,7 +118,9 @@ class FloatingBubble(
 
     init {
         root.addView(label)
-        root.setOnTouchListener(touchListener)
+        // The touch listener is attached further down: `touchListener` is a property
+        // declared later in this class, and Kotlin runs initializers top-to-bottom, so
+        // wiring it here would read an uninitialized field.
     }
 
     fun show() {
@@ -216,6 +218,11 @@ class FloatingBubble(
 
             else -> false
         }
+    }
+
+    init {
+        // Safe here: `touchListener` has been initialized by this point.
+        root.setOnTouchListener(touchListener)
     }
 
     /** Animates to the nearer edge, then persists the docked position. */
