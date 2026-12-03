@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Floating bubble face. The fill is only a default: FloatingBubble tints this
+     drawable at runtime (setBackgroundTintList) so the colour reflects state:
+     green = running, amber = starting, grey = stopped, red = failed. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/status_stopped" />
+    <stroke
+        android:width="2dp"
+        android:color="#59FFFFFF" />
+</shape>

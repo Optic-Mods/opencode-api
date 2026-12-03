@@ -1,0 +1,14 @@
+# Generated at build time by the syncNodeProject task — this is the repo's src/, repackaged.
+app/src/main/assets/nodejs-project/
+
+# Downloaded nodejs-mobile prebuilt library (build/libnode, build/libnode-cache).
+build/
+.libnode/
+
+# Local Android/Gradle state
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/

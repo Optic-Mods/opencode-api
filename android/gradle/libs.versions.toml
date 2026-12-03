@@ -1,0 +1,43 @@
+# Gradle version catalog — single source of truth for versions.
+# Everything the Android build needs is declared here; build files reference `libs.*`
+# instead of hardcoding versions.
+
+[versions]
+# Build tooling
+agp = "8.7.3"
+kotlin = "2.0.21"
+jvmTarget = "17"
+
+# Android SDK levels.
+# minSdk 26 is required by WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY.
+compileSdk = "35"
+minSdk = "26"
+targetSdk = "35"
+
+# AndroidX / UI
+coreKtx = "1.13.1"
+appcompat = "1.7.0"
+material = "1.12.0"
+activity = "1.9.3"
+lifecycle = "2.8.7"
+coroutines = "1.9.0"
+
+# Embedded Node runtime (informational: consumed by the fetchLibnode task URL).
+# Verified facts: fork nodejs-mobile/nodejs-mobile, Node 18.20.4, OpenSSL 3.0.13+quic,
+# undici 5.28.4, ABIs armeabi-v7a/arm64-v8a/x86_64. See android/CATALOG.md section 2.
+nodejsMobile = "18.20.4"
+nodejsMobileReleaseTag = "v18.20.4"
+nodejsMobileAbis = "armeabi-v7a,arm64-v8a,x86_64"
+
+[libraries]
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompat" }
+androidx-activity = { module = "androidx.activity:activity-ktx", version.ref = "activity" }
+androidx-lifecycle-runtime = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycle" }
+material = { module = "com.google.android.material:material", version.ref = "material" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

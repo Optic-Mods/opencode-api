@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Surfaces -->
+    <color name="surface">#FFF6F7F9</color>
+    <color name="surface_card">#FFFFFFFF</color>
+    <color name="on_surface">#FF17181C</color>
+    <color name="on_surface_muted">#FF5F6368</color>
+    <color name="outline">#FFDDE1E6</color>
+
+    <!-- Brand -->
+    <color name="primary">#FF2F6FEB</color>
+    <color name="on_primary">#FFFFFFFF</color>
+    <color name="ic_launcher_background">#FF2F6FEB</color>
+
+    <!-- Bubble / status states. These four are applied to the bubble background
+         at runtime, so the bubble colour always mirrors the server state. -->
+    <color name="status_running">#FF1E9E5A</color>
+    <color name="status_starting">#FFE0A106</color>
+    <color name="status_stopped">#FF8A8A93</color>
+    <color name="status_failed">#FFD5342B</color>
+</resources>

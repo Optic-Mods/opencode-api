@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">opapi Router</string>
+    <string name="app_tagline">On-device OpenAI-compatible router — embedded Node runtime in a foreground service</string>
+
+    <!-- Notification -->
+    <string name="channel_name">Router service</string>
+    <string name="channel_description">Keeps the local OpenAI-compatible server running.</string>
+    <string name="notification_title">opapi Router</string>
+    <string name="notification_text_starting">Starting server…</string>
+    <string name="notification_text_running">Serving on 127.0.0.1:%1$d · %2$d models</string>
+    <string name="notification_text_stopped">Server stopped (runtime alive)</string>
+    <string name="notification_text_failed">Server failed to start — open the app</string>
+    <string name="notification_action_dashboard">Dashboard</string>
+    <string name="notification_action_start">Start</string>
+    <string name="notification_action_stop">Stop</string>
+
+    <!-- Main screen -->
+    <string name="status_heading">Server status</string>
+    <string name="status_starting">Starting…</string>
+    <string name="status_running">Running</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_unreachable">Not reachable</string>
+    <string name="label_port">Port</string>
+    <string name="label_models">Models</string>
+    <string name="label_uptime">Uptime</string>
+    <string name="label_endpoint">Base URL</string>
+    <string name="label_api_key">Local API key</string>
+    <string name="value_unknown">—</string>
+    <string name="value_seconds_short">%1$ds</string>
+    <string name="value_minutes_short">%1$dm %2$ds</string>
+    <string name="value_hours_short">%1$dh %2$dm</string>
+
+    <string name="button_start_service">Start router</string>
+    <string name="button_stop_service">Stop router</string>
+    <string name="button_open_dashboard">Open dashboard</string>
+    <string name="button_grant_overlay">Allow floating bubble</string>
+    <string name="button_grant_notifications">Allow notifications</string>
+    <string name="button_ignore_battery">Disable battery optimisation</string>
+    <string name="button_copy_key">Copy</string>
+    <string name="button_refresh">Refresh</string>
+
+    <!-- Section headings on the main screen -->
+    <string name="section_permissions">Permissions</string>
+    <string name="section_connection">Connection</string>
+    <string name="connection_hint">Point any OpenAI-compatible client at the base URL above, using this key as the bearer token.</string>
+    <string name="boot_log_hint_short">Diagnostics: adb logcat -s opapi-node · files/opapi-boot.log</string>
+
+    <!-- Permission explanations -->
+    <string name="permission_overlay_title">Floating bubble</string>
+    <string name="permission_overlay_body">Needs “Display over other apps” to show the draggable status bubble.</string>
+    <string name="permission_notifications_title">Notifications</string>
+    <string name="permission_notifications_body">Android 13+ requires notification permission to keep the service in the foreground.</string>
+    <string name="permission_battery_title">Battery optimisation</string>
+    <string name="permission_battery_body">Exempting the app stops aggressive vendor ROMs from killing the router in the background.</string>
+    <string name="permission_granted">Granted</string>
+    <string name="permission_missing">Not granted</string>
+
+    <!-- Bubble -->
+    <string name="bubble_description">opapi router status bubble</string>
+    <string name="bubble_state_running">Router running</string>
+    <string name="bubble_state_starting">Router starting</string>
+    <string name="bubble_state_stopped">Router stopped</string>
+    <string name="bubble_state_failed">Router failed</string>
+    <string name="toast_overlay_required">Grant “Display over other apps” to show the bubble</string>
+    <string name="toast_copied">Copied</string>
+    <string name="toast_service_started">Router service started</string>
+    <string name="toast_service_stopped">Router service stopped</string>
+
+    <!-- Boot / errors -->
+    <string name="boot_failed_title">Node runtime failed to start</string>
+    <string name="boot_log_hint">Details were written to %1$s and to `adb logcat -s opapi-node`.</string>
+</resources>

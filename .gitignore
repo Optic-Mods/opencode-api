@@ -1,0 +1,25 @@
+node_modules/
+.env
+data/
+*.tmp
+*.log
+
+# --- Signing material: NEVER commit -----------------------------------------
+# This repo is public. A leaked signing key lets anyone publish APKs that Android
+# accepts as an update of this app. CI gets the key from repo secrets instead.
+*.jks
+*.keystore
+signing.properties
+
+# --- Build output of the Android app ----------------------------------------
+android/app/src/main/assets/nodejs-project/
+android/local.properties
+android/.gradle/
+android/.idea/
+android/captures/
+android/.cxx/
+
+# --- Local tooling state ----------------------------------------------------
+.base/
+.polydev/
+uploads/
